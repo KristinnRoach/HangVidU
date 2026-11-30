@@ -91,6 +91,9 @@ export function createDoRoomSignaling({
   let awaitingResumeAck = false;
   const pendingResumeMessages: ServerMessage[] = [];
   let resumeAckTimer: ReturnType<typeof setTimeout> | undefined;
+  // Set when the resume wait expired, so a late evicted ack still resets.
+  let resumeAckOverdue = false;
+  let lastPeers: (ServerMessage & { t: 'peers' }) | undefined;
   let pendingJoin:
     | {
         resolve: () => void;
@@ -107,6 +110,7 @@ export function createDoRoomSignaling({
   function resetResumeState(clearQueued = false) {
     clearResumeAckTimer();
     awaitingResumeAck = false;
+    resumeAckOverdue = false;
     pendingResumeMessages.length = 0;
     if (clearQueued) socket.clearQueue();
     socket.releaseQueue();
@@ -134,6 +138,7 @@ export function createDoRoomSignaling({
     peers: ServerMessage & { t: 'peers' },
     extraDeparted?: string[],
   ): void {
+    lastPeers = peers;
     // Wire `{ peerId, data }` → port `{ memberId, data }`.
     const members: P2PRoomPresenceMember[] = peers.peers.map((p) => ({
       memberId: p.peerId,
@@ -250,6 +255,12 @@ export function createDoRoomSignaling({
             pending.resolve();
           } else if (awaitingResumeAck) {
             handleResumeAck(message.evicted === true);
+          } else if (resumeAckOverdue) {
+            resumeAckOverdue = false;
+            if (message.evicted && lastPeers) {
+              pendingResumeMessages.push(lastPeers);
+              handleResumeAck(true);
+            }
           }
         }
         return;
@@ -295,6 +306,7 @@ export function createDoRoomSignaling({
       ...(resuming ? { resume: true } : {}),
     });
     joinSent = true;
+    resumeAckOverdue = false;
     if (resuming) {
       awaitingResumeAck = true;
       pendingResumeMessages.length = 0;
@@ -307,6 +319,7 @@ export function createDoRoomSignaling({
         if (!awaitingResumeAck || !socket.isOpen()) return;
         console.warn('[signaling] resume not acknowledged; releasing hold');
         handleResumeAck(false);
+        resumeAckOverdue = true;
       }, RESUME_ACK_TIMEOUT_MS);
     }
   });

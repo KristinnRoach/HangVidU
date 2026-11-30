@@ -363,6 +363,44 @@ describe('createDoRoomSignaling over the real signaling socket', () => {
     ]);
   });
 
+  it('applies an evicted ack that arrives after the resume wait expired', async () => {
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue('req-1');
+    const first = await connected();
+    first.open();
+    const joined = signaling.join('peer-a');
+    first.receive({ t: 'joined', peerId: 'peer-a', requestId: 'req-1' });
+    await joined;
+    first.close();
+    await vi.advanceTimersByTimeAsync(500);
+    const second = FakeWebSocket.instances.at(-1);
+    second.open();
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    const snapshots = [];
+    signaling.onPeers((snapshot) => snapshots.push(snapshot));
+    second.receive({
+      t: 'peers',
+      peers: [{ peerId: 'peer-a' }, { peerId: 'peer-b' }],
+    });
+    second.receive({
+      t: 'joined',
+      peerId: 'peer-a',
+      requestId: 'req-1',
+      evicted: true,
+    });
+    const current = {
+      members: [
+        { memberId: 'peer-a', data: undefined },
+        { memberId: 'peer-b', data: undefined },
+      ],
+    };
+    expect(snapshots).toEqual([
+      current,
+      { members: [{ memberId: 'peer-a', data: undefined }] },
+      current,
+    ]);
+  });
+
   it('does not replay a closed socket buffer when the resume wait expires', async () => {
     vi.spyOn(crypto, 'randomUUID').mockReturnValue('req-1');
     const first = await connected();
