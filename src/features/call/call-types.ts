@@ -38,6 +38,13 @@ export type CallReconnectStatus =
   /** Initial WebRTC connection never came up (see `connectedTimeoutMs`). */
   | 'connect-failed';
 
+/** Per-remote-member WebRTC connection status. */
+export type MemberConnectionStatus =
+  | 'connecting'
+  | 'connected'
+  | 'reconnecting'
+  | 'failed';
+
 export type CallHandshakeState =
   | null
   | {

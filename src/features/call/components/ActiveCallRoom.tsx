@@ -38,8 +38,17 @@ export function ActiveCallRoom(props: {
 }) {
   const p2p = useP2PContext();
   const { user, isLoggingOut } = useAuth();
-  const { reconnectStatus, outgoingCall, inviteOutcome, cancelOutgoing } =
-    useCallHandshake();
+  const {
+    reconnectStatus,
+    memberConnectionStatuses,
+    outgoingCall,
+    inviteOutcome,
+    cancelOutgoing,
+  } = useCallHandshake();
+  const hasRemoteMembers = () => {
+    const localPeerId = p2p.room()?.peerId;
+    return p2p.members().some((id) => id !== localPeerId);
+  };
   const invitePickerOwner = () =>
     p2p.state() === 'joined' &&
     !isLoggingOut() &&
@@ -70,6 +79,8 @@ export function ActiveCallRoom(props: {
       <MemberStreams
         remoteAudioMuted={remoteAudioMuted()}
         media={props.media}
+        memberConnectionStatuses={memberConnectionStatuses()}
+        hideMemberStatus={reconnectStatus() !== 'connected'}
       />
 
       <div class='pointer-events-none absolute inset-x-(--gap) top-(--call-overlay-top) z-10 grid grid-cols-[minmax(2.75rem,1fr)_minmax(0,max-content)_minmax(2.75rem,1fr)] items-start gap-2 transition-[top] duration-(--duration-default) ease-(--easing-default) motion-reduce:transition-none'>
@@ -128,7 +139,7 @@ export function ActiveCallRoom(props: {
       <Show
         when={
           p2p.state() === 'joined' &&
-          p2p.remoteMemberStreams().length === 0 &&
+          !hasRemoteMembers() &&
           reconnectStatus() === 'connected'
         }
       >

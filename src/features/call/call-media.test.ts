@@ -101,7 +101,7 @@ function createVideoDevice(deviceId: string, groupId: string): MediaDeviceInfo {
 function createTestCallMedia(p2p: {
   localStream: () => MediaStream | undefined;
   room: () => object | undefined;
-  dataChannels: () => Map<string, unknown>;
+  dataChannels?: () => Map<string, unknown>;
   remoteMemberStreams: () => { memberId?: string; stream: MediaStream }[];
   memberPresence?: () => unknown;
 }) {
@@ -1014,7 +1014,7 @@ describe('face mask lifecycle', () => {
   );
 
   it('makes the mask available without loading libraries or replacing the camera', () => {
-    const { media, room, dispose } = setup('connecting');
+    const { media, room, dispose } = setup('closed', []);
     expect(media.faceMaskSupported()).toBe(true);
     expect(maskMocks.preloadFaceMask).not.toHaveBeenCalled();
     expect(maskMocks.createFaceMask).not.toHaveBeenCalled();
@@ -1023,16 +1023,21 @@ describe('face mask lifecycle', () => {
     dispose();
   });
 
-  it('starts mask initialization only after the data channel opens', async () => {
-    const { media, room, dispose, channel } = setup('connecting');
+  it('starts mask initialization once media flows even without an open data channel', async () => {
+    const { media, room, dispose, setRemotes } = setup('connecting', []);
     expect(media.mediaFlowing()).toBe(false);
     await toggleAndApply(media);
     expect(maskMocks.createFaceMask).not.toHaveBeenCalled();
     expect(maskMocks.preloadFaceMask).not.toHaveBeenCalled();
     expect(room.setLocalTrack).not.toHaveBeenCalled();
 
-    channel.readyState = 'open';
-    channel.dispatch('open');
+    setRemotes([
+      {
+        memberId: 'remote',
+        stream: createStream([createTrack('audio')]),
+        data: {},
+      },
+    ]);
     expect(media.mediaFlowing()).toBe(true);
     expect(maskMocks.preloadFaceMask).toHaveBeenCalledOnce();
     expect(maskMocks.createFaceMask).not.toHaveBeenCalled();
@@ -1042,7 +1047,7 @@ describe('face mask lifecycle', () => {
   });
 
   it('waits for remote media to arrive and unmute', () => {
-    const { media, dispose, setRemotes } = setup('open', []);
+    const { media, dispose, setRemotes } = setup('closed', []);
     expect(media.mediaFlowing()).toBe(false);
     expect(maskMocks.preloadFaceMask).not.toHaveBeenCalled();
     const remote = createTrack('audio');
@@ -1065,12 +1070,19 @@ describe('face mask lifecycle', () => {
   });
 
   it('waits for a live local camera before preloading', () => {
-    const { media, channel, stream, tracks, camera, dispose } =
-      setup('connecting');
+    const { media, stream, tracks, camera, dispose, setRemotes } = setup(
+      'closed',
+      [],
+    );
     tracks.length = 0;
     stream.dispatch('removetrack');
-    channel.readyState = 'open';
-    channel.dispatch('open');
+    setRemotes([
+      {
+        memberId: 'remote',
+        stream: createStream([createTrack('audio')]),
+        data: {},
+      },
+    ]);
     expect(media.mediaFlowing()).toBe(false);
     expect(maskMocks.preloadFaceMask).not.toHaveBeenCalled();
     tracks.push(camera);
@@ -1334,11 +1346,10 @@ describe('face mask lifecycle', () => {
     dispose();
   });
 
-  it('restores the camera after the data channel closes and blocks reactivation', async () => {
-    const { camera, mask, room, media, dispose, channel } = setup();
+  it('restores the camera after remote media stops and blocks reactivation', async () => {
+    const { camera, mask, room, media, dispose, setRemotes } = setup();
     await toggleAndApply(media);
-    channel.readyState = 'closed';
-    channel.dispatch('close');
+    setRemotes([]);
     expect(media.mediaFlowing()).toBe(false);
     await toggleAndApply(media);
     expect(room.setLocalTrack).toHaveBeenLastCalledWith(

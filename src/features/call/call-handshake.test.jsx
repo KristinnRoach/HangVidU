@@ -325,4 +325,24 @@ describe('CallHandshakeProvider', () => {
       }),
     );
   });
+
+  it('exposes per-member connection statuses from the controller', () => {
+    let handshake;
+    render(() => (
+      <CallHandshakeProvider>
+        {(() => {
+          handshake = useCallHandshake();
+          return null;
+        })()}
+      </CallHandshakeProvider>
+    ));
+
+    expect(handshake.memberConnectionStatuses()).toEqual(new Map());
+    const next = new Map([
+      ['b:1', 'connected'],
+      ['c:1', 'reconnecting'],
+    ]);
+    mocks.controllerOptions.onMemberConnectionStatuses(next);
+    expect(handshake.memberConnectionStatuses()).toEqual(next);
+  });
 });

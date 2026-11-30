@@ -31,6 +31,7 @@ import type {
   CallHandshakeState,
   CallReconnectStatus,
   InviteOutcome,
+  MemberConnectionStatus,
   OutgoingCall,
   StartCallDetails,
 } from './call-types.js';
@@ -120,6 +121,9 @@ type CallHandshakeControllerOptions = {
   onStateChange: (state: CallHandshakeState) => void;
   onInviteOutcome: (outcome: InviteOutcome | null) => void;
   onReconnectStatus: (status: CallReconnectStatus) => void;
+  onMemberConnectionStatuses?: (
+    statuses: ReadonlyMap<string, MemberConnectionStatus>,
+  ) => void;
 };
 
 /**
@@ -304,6 +308,40 @@ function setCallRoomContext(roomId: string | undefined): void {
   else scope.removeAttribute('call.room');
 }
 
+/**
+ * Short, non-PII identifier for one remote endpoint leg in logs and Sentry.
+ * Endpoint peer IDs are `${uid}:${uuid}`; use a short prefix of the random
+ * per-call UUID (never the UID). Fall back to a short hash for opaque IDs
+ * without a separator so raw identifiers are never logged.
+ */
+function legId(memberId: string | undefined): string | undefined {
+  if (!memberId) return undefined;
+  const separator = memberId.indexOf(':');
+  if (separator !== -1) {
+    const endpointSuffix = memberId.slice(separator + 1);
+    if (endpointSuffix.length > 0) return endpointSuffix.slice(0, 8);
+  }
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < memberId.length; i += 1) {
+    hash ^= memberId.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
+function errorCode(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' && code.length > 0 ? code : undefined;
+}
+
+function hasLiveRemoteTrack(stream: MediaStream | undefined): boolean {
+  return !!stream
+    ?.getTracks()
+    .some(
+      (track) => track.readyState === 'live' && track.enabled && !track.muted,
+    );
+}
+
 export class CallHandshakeController {
   private readonly p2p: SolidP2PRoom;
   private readonly createSignaling: CreateRoomSignaling;
@@ -311,8 +349,12 @@ export class CallHandshakeController {
   private readonly onStateChange: (state: CallHandshakeState) => void;
   private readonly onInviteOutcome: (outcome: InviteOutcome | null) => void;
   private readonly onReconnectStatus: (status: CallReconnectStatus) => void;
+  private readonly onMemberConnectionStatuses?: (
+    statuses: ReadonlyMap<string, MemberConnectionStatus>,
+  ) => void;
 
   private _handshakeState: CallHandshakeState = null;
+  private memberConnectionStatuses = new Map<string, MemberConnectionStatus>();
   private incomingAcceptanceAbortController: AbortController | undefined;
   // The join that last set the Sentry room context (its abort signal, or a
   // fresh token when unsignalled). Room ids repeat per conversation, so
@@ -340,6 +382,7 @@ export class CallHandshakeController {
     onStateChange,
     onInviteOutcome,
     onReconnectStatus,
+    onMemberConnectionStatuses,
   }: CallHandshakeControllerOptions) {
     this.p2p = p2p;
     this.createSignaling = createSignaling;
@@ -347,6 +390,7 @@ export class CallHandshakeController {
     this.onStateChange = onStateChange;
     this.onInviteOutcome = onInviteOutcome;
     this.onReconnectStatus = onReconnectStatus;
+    this.onMemberConnectionStatuses = onMemberConnectionStatuses;
   }
 
   private setHandshakeState(state: CallHandshakeState): void {
@@ -776,17 +820,40 @@ export class CallHandshakeController {
     }
     this.resetReconnectState();
     // Searchable on every event/log/metric until the call ends.
-    this.roomContextOwner = signal ?? {};
+    const joinOwner = signal ?? {};
+    this.roomContextOwner = joinOwner;
+    const isCurrentJoin = () => this.roomContextOwner === joinOwner;
+    const localPeerId = endpointPeerId(localUID);
     setCallRoomContext(roomId);
     // Starts after media acquisition: the caller's media is acquired before
     // ringing, so this keeps both sides measuring connection setup only.
     const joinStartedAt = Date.now();
     let connectRecorded = false;
+    const markPeerConnected = () => {
+      // A member that connects cancels a pending connect-failure exit.
+      if (this.connectFailedTimeoutId != null) {
+        this.clearConnectFailureTimeout();
+        this.onReconnectStatus('connected');
+      }
+      // Per join, so callee setup counts too (it has no outgoing call).
+      if (!connectRecorded) {
+        connectRecorded = true;
+        metrics.distribution(
+          'call.time_to_connected',
+          Date.now() - joinStartedAt,
+          { unit: 'millisecond' },
+        );
+      }
+      const call = this.activeOutgoingCall;
+      if (!call || call.roomId !== roomId) return;
+      call.connectedAt ??= Date.now();
+      call.disconnectedAt = undefined;
+    };
     let room;
     try {
       room = await this.p2p.join({
         roomId,
-        peerId: endpointPeerId(localUID),
+        peerId: localPeerId,
         createSignaling: this.createSignaling,
         // Keep room ownership/cleanup while making the acquired tracks available
         // when the reserved publication slots are declared before negotiation.
@@ -800,19 +867,36 @@ export class CallHandshakeController {
             .getVideoTracks()
             .some((track) => track.readyState === 'live' && track.enabled),
         },
+        // Keep the data channel in SDP for compatibility with older clients,
+        // without gating or timing out media setup on it.
         dataChannel: true,
+        dataChannelOpenTimeoutMs: 0,
         iceServersProvider: provideIceServers,
         iceRecovery: {},
         startTimeoutMs: START_TIMEOUT_MS,
         connectedTimeoutMs: CONNECTED_TIMEOUT_MS,
         signal,
-        onError: ({ error, memberId }) =>
-          this.handleRoomError(error, roomId, memberId),
-        onIceReconnecting: ({ attempt, maxAttempts, reason, nextDelayMs }) => {
+        onError: ({ error, memberId }) => {
+          if (!isCurrentJoin()) return;
+          this.handleRoomError(error, roomId, memberId, localPeerId);
+        },
+        onIceReconnecting: ({
+          memberId,
+          attempt,
+          maxAttempts,
+          reason,
+          nextDelayMs,
+        }) => {
+          if (!isCurrentJoin()) return;
+          if (memberId && memberId !== localPeerId) {
+            this.setMemberConnectionStatus(memberId, 'reconnecting');
+          }
+          const leg = legId(memberId);
           metrics.count('call.ice_reconnect_attempt', 1);
           console.warn(
             {
               roomId,
+              ...(leg && { leg }),
               attempt,
               maxAttempts,
               reason,
@@ -821,54 +905,82 @@ export class CallHandshakeController {
             '[call] media connection interrupted; recovering',
           );
         },
-        onIceReconnected: ({ attempt, durationMs }) => {
-          metrics.count('call.ice_reconnected', 1);
-          logger.info('[call] media connection recovered', {
-            roomId,
-            attempt,
-            durationMs,
-          });
-          console.log('[call] media connection recovered', {
-            roomId,
-            attempt,
-            durationMs,
-          });
-        },
-        onIceReconnectFailed: ({ attempts, reason, error }) => {
+        onIceReconnected: ({ memberId, attempt, durationMs }) => {
+          if (!isCurrentJoin()) return;
+          if (memberId && memberId !== localPeerId) {
+            this.setMemberConnectionStatus(memberId, 'connected');
+          }
+          const leg = legId(memberId);
           const detail = {
             roomId,
+            ...(leg && { leg }),
+            attempt,
+            durationMs,
+          };
+          metrics.count('call.ice_reconnected', 1);
+          logger.info('[call] media connection recovered', detail);
+          console.log('[call] media connection recovered', detail);
+        },
+        onIceReconnectFailed: ({ memberId, attempts, reason, error }) => {
+          if (!isCurrentJoin()) return;
+          if (memberId && memberId !== localPeerId) {
+            this.setMemberConnectionStatus(memberId, 'failed');
+          }
+          const leg = legId(memberId);
+          const code = errorCode(error) ?? 'ICE_RECONNECT_FAILED';
+          const detail = {
+            roomId,
+            ...(leg && { leg }),
             attempts,
             reason,
+            code,
             message: error instanceof Error ? error.message : String(error),
           };
           console.warn(detail, '[call] media connection recovery failed');
           reportCallFailure('ice-reconnect-failed', detail, String(reason));
         },
-        onMemberJoined: () => {
+        onMemberJoined: ({ memberId }) => {
+          if (!isCurrentJoin()) return;
+          if (memberId && memberId !== localPeerId) {
+            this.setMemberConnectionStatus(memberId, 'connecting');
+          }
           // A (re)join cancels any in-progress reconnect grace; the peer's back.
           if (autoExitOnEmpty) this.cancelReconnectGrace();
         },
-        onDataChannelOpen: () => {
-          // A member that connects cancels a pending connect-failure exit.
-          if (this.connectFailedTimeoutId != null) {
-            this.clearConnectFailureTimeout();
-            this.onReconnectStatus('connected');
+        onMemberLeft: ({ memberId }) => {
+          if (!isCurrentJoin()) return;
+          if (memberId) this.removeMemberConnectionStatus(memberId);
+        },
+        onMembersChanged: ({ members }) => {
+          if (!isCurrentJoin()) return;
+          // Initial connection failures remove the pair without emitting
+          // memberLeft when that peer later leaves presence; prune here too.
+          this.pruneMemberConnectionStatuses(members);
+        },
+        onMemberStream: ({ memberId, stream }) => {
+          if (!isCurrentJoin()) return;
+          if (hasLiveRemoteTrack(stream)) {
+            if (memberId && memberId !== localPeerId) {
+              this.setMemberConnectionStatus(memberId, 'connected');
+            }
+            markPeerConnected();
+          } else if (
+            memberId &&
+            memberId !== localPeerId &&
+            !this.memberConnectionStatuses.has(memberId)
+          ) {
+            this.setMemberConnectionStatus(memberId, 'connecting');
           }
-          // Per join, so callee setup counts too (it has no outgoing call).
-          if (!connectRecorded) {
-            connectRecorded = true;
-            metrics.distribution(
-              'call.time_to_connected',
-              Date.now() - joinStartedAt,
-              { unit: 'millisecond' },
-            );
+        },
+        onPeerConnection: ({ memberId }) => {
+          if (!isCurrentJoin()) return;
+          if (memberId && memberId !== localPeerId) {
+            this.setMemberConnectionStatus(memberId, 'connected');
           }
-          const call = this.activeOutgoingCall;
-          if (!call || call.roomId !== roomId) return;
-          call.connectedAt ??= Date.now();
-          call.disconnectedAt = undefined;
+          markPeerConnected();
         },
         onAlone: (detail) => {
+          if (!isCurrentJoin()) return;
           if (import.meta.env.DEV) console.debug('Room is alone:', { detail });
           if (!autoExitOnEmpty) return;
           if (this.activeOutgoingCall?.roomId === roomId) {
@@ -886,6 +998,7 @@ export class CallHandshakeController {
     } catch (error) {
       // Early join failures can happen before p2p invokes getLocalStream and
       // assumes ownership, so eagerly acquired media is still ours to release.
+      if (isCurrentJoin()) this.resetMemberConnectionStatuses();
       this.stopMediaStream(localStream);
       throw error;
     }
@@ -1228,27 +1341,50 @@ export class CallHandshakeController {
     error: unknown,
     roomId: string,
     memberId?: string,
+    localPeerId?: string,
   ): void {
     const message = error instanceof Error ? error.message : String(error);
-    console.log('[call] room error', { message });
-    const code = (error as { code?: unknown } | null)?.code;
-    if (typeof code !== 'string' || !CONNECT_FAILURE_CODES.has(code)) return;
+    const code = errorCode(error);
+    const remoteMemberId =
+      memberId && memberId !== localPeerId ? memberId : undefined;
+    const leg = legId(remoteMemberId);
+    console.log('[call] room error', {
+      message,
+      ...(code && { code }),
+      ...(leg && { leg }),
+    });
+    const isTeardownCode =
+      code === P2P_ERROR_CODES.ABORTED || code === P2P_ERROR_CODES.START_CLOSED;
+    // Any non-teardown member error in @kidlib/p2p closes that peer session
+    // without removing them from presence, even when uncoded (e.g. SDP failure).
+    if (remoteMemberId && !isTeardownCode) {
+      this.setMemberConnectionStatus(remoteMemberId, 'failed');
+    }
+    if (!code || !CONNECT_FAILURE_CODES.has(code)) return;
     const detail = {
       message,
+      code,
       roomId,
+      ...(leg && { leg }),
       memberCount: this.p2p.members().length,
       state: this.p2p.state(),
     };
     console.warn(detail, '[call] connection failed');
     reportCallFailure('connect-failed', detail, code);
-    // In a mesh, one member's failed connection must not end the call for
-    // the members that did connect.
+    // In a mesh, one member's failed connection must not end the call while
+    // another leg is still connecting, connected, or reconnecting.
     const room = this.p2p.room();
-    if (
-      room &&
-      [...room.peerConnections().keys()].some((id) => id !== memberId)
-    )
-      return;
+    const hasOtherLiveLeg =
+      (!!room &&
+        [...room.peerConnections().keys()].some(
+          (id) =>
+            id !== memberId &&
+            this.memberConnectionStatuses.get(id) !== 'failed',
+        )) ||
+      [...this.memberConnectionStatuses.entries()].some(
+        ([id, status]) => id !== memberId && status !== 'failed',
+      );
+    if (hasOtherLiveLeg) return;
     this.clearReconnectTimers();
     this.clearConnectFailureTimeout();
     this.onReconnectStatus('connect-failed');
@@ -1304,10 +1440,47 @@ export class CallHandshakeController {
     this.connectFailedTimeoutId = undefined;
   }
 
+  private setMemberConnectionStatus(
+    memberId: string,
+    status: MemberConnectionStatus,
+  ): void {
+    if (this.memberConnectionStatuses.get(memberId) === status) return;
+    this.memberConnectionStatuses.set(memberId, status);
+    this.onMemberConnectionStatuses?.(new Map(this.memberConnectionStatuses));
+  }
+
+  private removeMemberConnectionStatus(memberId: string): void {
+    if (!this.memberConnectionStatuses.delete(memberId)) return;
+    this.onMemberConnectionStatuses?.(new Map(this.memberConnectionStatuses));
+  }
+
+  private pruneMemberConnectionStatuses(
+    activeMemberIds: readonly string[],
+  ): void {
+    const active = new Set(activeMemberIds);
+    let changed = false;
+    for (const memberId of this.memberConnectionStatuses.keys()) {
+      if (!active.has(memberId)) {
+        this.memberConnectionStatuses.delete(memberId);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.onMemberConnectionStatuses?.(new Map(this.memberConnectionStatuses));
+    }
+  }
+
+  private resetMemberConnectionStatuses(): void {
+    if (this.memberConnectionStatuses.size === 0) return;
+    this.memberConnectionStatuses.clear();
+    this.onMemberConnectionStatuses?.(new Map());
+  }
+
   private resetReconnectState(): void {
     this.clearReconnectTimers();
     this.clearConnectFailureTimeout();
     this.onReconnectStatus('connected');
+    this.resetMemberConnectionStatuses();
   }
 
   private clearOutgoingCallTimeout(): void {

@@ -16,10 +16,15 @@ import { isIOSDevice } from '@lib/utils/detect-device.js';
 
 import styles from './ParticipantMedia.module.css';
 import { PhoneCall, PhoneOff, Mic, MicOff } from 'lucide-solid';
+import Button from '@components/Button';
 import { Spinner } from '@components/Spinner';
+import type { MemberConnectionStatus } from '../call-types.js';
 
 type ParticipantMediaProps = {
-  stream: MediaStream;
+  stream?: MediaStream;
+  connectionStatus?: MemberConnectionStatus;
+  hideStatus?: boolean;
+  onReconnect?: () => void;
   children?: JSX.Element;
   overlay?: (aspect: number) => JSX.Element;
   previewUncropped?: boolean;
@@ -56,9 +61,10 @@ function trackStatus(
 }
 
 function isReceivingStreamData(
-  stream: MediaStream,
+  stream: MediaStream | undefined,
   mediaType: 'audio' | 'video',
 ): boolean {
+  if (!stream) return false;
   const tracks =
     mediaType === 'video' ? stream.getVideoTracks() : stream.getAudioTracks();
 
@@ -154,7 +160,7 @@ export function ParticipantMedia(props: ParticipantMediaProps) {
   });
   const videoConnected = createMemo(() => status().video === 'connected');
 
-  const updateStatus = (stream: MediaStream) => {
+  const updateStatus = (stream: MediaStream | undefined) => {
     const videoConnected = isReceivingStreamData(stream, 'video');
     const audioConnected = isReceivingStreamData(stream, 'audio');
     if (videoConnected) videoWasConnected = true;
@@ -190,6 +196,10 @@ export function ParticipantMedia(props: ParticipantMediaProps) {
         // New stream instance: sticky "was connected" flags reset with it.
         videoWasConnected = false;
         audioWasConnected = false;
+        if (!stream) {
+          updateStatus(undefined);
+          return;
+        }
         let removeTrackListeners = () => {};
 
         const observeTracks = () => {
@@ -245,6 +255,7 @@ export function ParticipantMedia(props: ParticipantMediaProps) {
     // is in srcObject and produces no frames. Attach only the audio tracks
     // until usable video exists.
     const sourceStream = playbackSource();
+    if (!sourceStream) return;
     const audioOnly = !videoConnected();
     const stream = audioOnly
       ? new MediaStream(sourceStream.getAudioTracks())
@@ -319,6 +330,18 @@ export function ParticipantMedia(props: ParticipantMediaProps) {
     });
   });
 
+  const showVideo = () =>
+    status().video === 'connected' &&
+    props.connectionStatus !== 'reconnecting' &&
+    props.connectionStatus !== 'failed';
+
+  // Sync hidden onto the active video element even after the iOS clone
+  // replaces the original DOM node.
+  createEffect(() => {
+    const hidden = !showVideo();
+    if (video) video.hidden = hidden;
+  });
+
   return (
     <div
       ref={surface}
@@ -333,16 +356,17 @@ export function ParticipantMedia(props: ParticipantMediaProps) {
         [styles.selfPreview!]: variant() === 'self-preview',
         [styles.screenShare!]: props.screenShare,
         [styles.uncropped!]: props.previewUncropped,
+        [styles.videoHidden!]: !showVideo(),
       }}
     >
       <video
         ref={video}
         class={styles.media}
-        hidden={status().video !== 'connected'}
+        hidden={!showVideo()}
         muted={shouldMutePlayback()}
       />
 
-      <Show when={status().video !== 'connected'}>
+      <Show when={!showVideo() && !props.hideStatus}>
         <Switch
           fallback={
             <div class={styles.spinner}>
@@ -350,6 +374,38 @@ export function ParticipantMedia(props: ParticipantMediaProps) {
             </div>
           }
         >
+          <Match when={props.connectionStatus === 'failed'}>
+            <div class={styles.videoStatus}>
+              <p role='status'>{t('call.connection_lost')}</p>
+              <Show when={props.onReconnect}>
+                <Button
+                  variant='secondary'
+                  onClick={() => props.onReconnect?.()}
+                >
+                  {t('call.reconnect')}
+                </Button>
+              </Show>
+            </div>
+          </Match>
+
+          <Match when={props.connectionStatus === 'reconnecting'}>
+            <p class={styles.videoStatus} role='status'>
+              {t('call.reconnecting')}
+            </p>
+          </Match>
+
+          <Match
+            when={
+              (props.connectionStatus === 'connecting' &&
+                status().audio !== 'connected') ||
+              !props.stream
+            }
+          >
+            <p class={styles.videoStatus} role='status'>
+              {t('call.connecting')}
+            </p>
+          </Match>
+
           <Match
             when={
               status().audio === 'connected' &&

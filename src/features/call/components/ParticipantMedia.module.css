@@ -69,6 +69,11 @@
   object-fit: contain;
 }
 
+/* Scoped on the surface so hiding survives the iOS video-element clone. */
+.videoHidden .media {
+  display: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .selfPreview {
     transition: none;
@@ -91,8 +96,11 @@
 
 .videoStatus {
   display: flex;
+  flex-direction: column;
   justify-content: center;
   align-items: center;
+  gap: 12px;
+  padding: 0 16px;
   color: white;
   font-size: 20px;
   text-align: center;
@@ -100,6 +108,10 @@
   -webkit-user-select: none;
   user-select: none;
   z-index: 9;
+}
+
+.groupTile .videoStatus {
+  font-size: 16px;
 }
 
 .playbackPrompt {
