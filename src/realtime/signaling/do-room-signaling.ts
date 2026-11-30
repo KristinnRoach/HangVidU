@@ -302,7 +302,9 @@ export function createDoRoomSignaling({
       clearResumeAckTimer();
       resumeAckTimer = setTimeout(() => {
         resumeAckTimer = undefined;
-        if (!awaitingResumeAck) return;
+        // A closed socket's buffer may be partial; the next open re-sends the
+        // resume and starts a fresh wait.
+        if (!awaitingResumeAck || !socket.isOpen()) return;
         console.warn('[signaling] resume not acknowledged; releasing hold');
         handleResumeAck(false);
       }, RESUME_ACK_TIMEOUT_MS);

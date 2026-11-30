@@ -363,6 +363,30 @@ describe('createDoRoomSignaling over the real signaling socket', () => {
     ]);
   });
 
+  it('does not replay a closed socket buffer when the resume wait expires', async () => {
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue('req-1');
+    const first = await connected();
+    first.open();
+    const joined = signaling.join('peer-a');
+    first.receive({ t: 'joined', peerId: 'peer-a', requestId: 'req-1' });
+    await joined;
+    first.close();
+    await vi.advanceTimersByTimeAsync(500);
+    const second = FakeWebSocket.instances.at(-1);
+    second.open();
+
+    const snapshots = [];
+    signaling.onPeers((snapshot) => snapshots.push(snapshot));
+    second.receive({
+      t: 'peers',
+      peers: [{ peerId: 'peer-a' }],
+      departed: ['peer-b'],
+    });
+    second.close();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect(snapshots).toEqual([]);
+  });
+
   it('sends leave when a retransmitted initial join times out while resume hold is active', async () => {
     vi.spyOn(crypto, 'randomUUID').mockReturnValue('req-1');
     const first = await connected();
