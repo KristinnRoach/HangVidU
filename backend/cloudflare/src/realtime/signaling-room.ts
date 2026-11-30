@@ -19,6 +19,8 @@ interface SocketState {
   peerId: PeerId | null;
   data?: PresenceData;
   joinedAt?: number;
+  /** Admitted with `evicted: true`; cleared by the client's next message. */
+  evictionPending?: true;
 }
 
 /** Held in storage across a brief silent disconnect so ICE recovery can finish
@@ -29,6 +31,7 @@ interface PendingDrop {
   data?: PresenceData;
   joinedAt: number;
   expiresAt: number;
+  evictionPending?: true;
 }
 
 /** How long a silently dropped socket keeps its room slot before peers are
@@ -170,6 +173,13 @@ export class SignalingRoom extends DurableObject<Env> {
     }
     const ownerUid = state.ownerUid;
     const message = parsed as ClientMessage;
+    // A resuming client holds every send until it has applied the `joined`
+    // ack, so any later message confirms an eviction reset. Until then, a
+    // resume after another drop must report the eviction again.
+    if (state.evictionPending && message.t !== 'join') {
+      const { peerId, data, joinedAt } = state;
+      this.setPeerState(ws, { peerId, data, joinedAt });
+    }
     switch (message.t) {
       case 'join': {
         // Checked even when the ID is vacant, so a first registration cannot
@@ -250,7 +260,20 @@ export class SignalingRoom extends DurableObject<Env> {
               (other) => this.getSocketState(other).peerId === message.peerId,
             ) ||
             previousDrops.some((drop) => drop.peerId === message.peerId);
-          const evicted = Boolean(message.resume && !wasPresent);
+          const evictionUnconfirmed =
+            (this.getSocketState(ws).peerId === message.peerId &&
+              this.getSocketState(ws).evictionPending) ||
+            previousLive.some(
+              (other) =>
+                this.getSocketState(other).peerId === message.peerId &&
+                this.getSocketState(other).evictionPending,
+            ) ||
+            previousDrops.some(
+              (drop) => drop.peerId === message.peerId && drop.evictionPending,
+            );
+          const evicted = Boolean(
+            message.resume && (!wasPresent || evictionUnconfirmed),
+          );
 
           const heldOrders = [
             ...[ws, ...previousLive].flatMap(
@@ -284,6 +307,7 @@ export class SignalingRoom extends DurableObject<Env> {
             peerId: message.peerId,
             data: message.data,
             joinedAt,
+            ...(evicted ? { evictionPending: true as const } : {}),
           });
           return {
             error: null,
@@ -399,7 +423,8 @@ export class SignalingRoom extends DurableObject<Env> {
   // --- internals ---
 
   private async handleSilentSocketDrop(ws: WebSocket): Promise<void> {
-    const { ownerUid, peerId, data, joinedAt } = this.getSocketState(ws);
+    const { ownerUid, peerId, data, joinedAt, evictionPending } =
+      this.getSocketState(ws);
     if (!peerId || !ownerUid) return;
     // Clear synchronously so a duplicate error/close callback cannot record
     // the drop twice and relay routing stops targeting the closed socket.
@@ -426,6 +451,7 @@ export class SignalingRoom extends DurableObject<Env> {
             ...(data !== undefined ? { data } : {}),
             joinedAt: joinedAt ?? this.nextJoinOrder(),
             expiresAt: Date.now() + DROP_GRACE_MS,
+            ...(evictionPending ? { evictionPending } : {}),
           };
           nextDrops = [
             ...activeDrops.filter((entry) => entry.ownerUid !== ownerUid),

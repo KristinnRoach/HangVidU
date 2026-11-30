@@ -78,6 +78,8 @@ export type ClientMessage =
  * endpoint whose drop-grace window already expired (so other peers were told
  * it dropped and tore down their peer connections). The resuming client drops
  * stale queued relays and resets its local pairs before re-entering the room.
+ * The client sends nothing until it has applied the ack, so its next message
+ * confirms the reset; a resume before that confirmation is flagged again.
  *
  * `departed` lists peers that left explicitly (`{t:'leave'}`) in the same
  * snapshot where they disappear from `peers`, or replays recent explicit

@@ -70,15 +70,31 @@ async function nextMembers(
   return [];
 }
 
+/** The drop is written in `webSocketClose`, which can finish after the client
+ * observes its close event. */
+async function waitForPendingDrops(
+  roomId: string,
+): Promise<Array<Record<string, unknown>>> {
+  const stub = env.SIGNALING_ROOM.getByName(roomId);
+  for (let attempt = 0; attempt < 50; attempt++) {
+    if (attempt) await new Promise((resolve) => setTimeout(resolve, 10));
+    const drops = await runInDurableObject(
+      stub,
+      async (_instance, state) =>
+        (await state.storage.get<Array<Record<string, unknown>>>(
+          'pending-drops',
+        )) ?? [],
+    );
+    if (drops.length) return drops;
+  }
+  throw new Error(`no pending drop stored in ${roomId}`);
+}
+
 /** Backdate pending-drop expiries past now and run the DO alarm. */
 async function expirePendingDrops(roomId: string): Promise<void> {
   const stub = env.SIGNALING_ROOM.getByName(roomId);
+  const drops = await waitForPendingDrops(roomId);
   await runInDurableObject(stub, async (_instance, state) => {
-    const drops =
-      (await state.storage.get<Array<Record<string, unknown>>>(
-        'pending-drops',
-      )) ?? [];
-    if (!drops.length) return;
     await state.storage.put(
       'pending-drops',
       drops.map((drop) => ({ ...drop, expiresAt: Date.now() - 1 })),
@@ -657,6 +673,57 @@ describe('SignalingRoom', () => {
     expect(await a.next()).toEqual({
       t: 'peers',
       peers: [{ peerId: 'peer-a' }, { peerId: 'peer-b' }],
+    });
+  });
+
+  it('repeats an unconfirmed eviction until the client sends after the ack', async () => {
+    const roomId = 'drop-grace-unconfirmed-eviction';
+    const a = await connect(roomId, 'peer-a');
+    await a.next();
+    a.send({ t: 'join', peerId: 'peer-a' });
+    await a.next();
+
+    const b = await connect(roomId, 'peer-b');
+    await b.next();
+    b.send({ t: 'join', peerId: 'peer-b' });
+    await nextMembers(a, ['peer-a', 'peer-b']);
+    b.close();
+    await b.closed;
+    await expirePendingDrops(roomId);
+
+    const resume = async () => {
+      const socket = await connect(roomId, 'peer-b', true);
+      await socket.next();
+      socket.send({
+        t: 'join',
+        peerId: 'peer-b',
+        requestId: 'resume',
+        resume: true,
+      });
+      await socket.next();
+      return { socket, ack: await socket.next() };
+    };
+
+    // The evicted ack is lost when the socket drops before the client sends.
+    const first = await resume();
+    expect(first.ack).toMatchObject({ t: 'joined', evicted: true });
+    first.socket.close();
+    await first.socket.closed;
+    await waitForPendingDrops(roomId);
+
+    const second = await resume();
+    expect(second.ack).toMatchObject({ t: 'joined', evicted: true });
+    // Any message after the ack confirms the client applied the reset.
+    second.socket.send({ t: 'relay', to: 'peer-a', channel: 'ice', data: {} });
+    second.socket.close();
+    await second.socket.closed;
+    await waitForPendingDrops(roomId);
+
+    const third = await resume();
+    expect(third.ack).toEqual({
+      t: 'joined',
+      peerId: 'peer-b',
+      requestId: 'resume',
     });
   });
 

@@ -329,6 +329,40 @@ describe('createDoRoomSignaling over the real signaling socket', () => {
     expect(offers).toEqual([{ type: 'offer', sdp: 'fresh-offer' }]);
   });
 
+  it('releases the resume hold when no ack arrives on an open socket', async () => {
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue('req-1');
+    const first = await connected();
+    first.open();
+    const joined = signaling.join('peer-a');
+    first.receive({ t: 'joined', peerId: 'peer-a', requestId: 'req-1' });
+    await joined;
+    first.close();
+    await vi.advanceTimersByTimeAsync(500);
+    const second = FakeWebSocket.instances.at(-1);
+    second.open();
+
+    const snapshots = [];
+    signaling.onPeers((snapshot) => snapshots.push(snapshot));
+    const peerB = signaling.createPeerSignaling({ remotePeerId: 'peer-b' });
+    peerB.sendCandidate({ candidate: 'held' });
+    second.receive({ t: 'peers', peers: [{ peerId: 'peer-a' }] });
+    await expect(signaling.join('peer-a')).rejects.toThrow(
+      'join already pending',
+    );
+
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(second.sent).toHaveLength(1);
+    expect(snapshots).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(second.sent.slice(1)).toEqual([
+      { t: 'relay', to: 'peer-b', channel: 'ice', data: { candidate: 'held' } },
+    ]);
+    expect(snapshots).toEqual([
+      { members: [{ memberId: 'peer-a', data: undefined }] },
+    ]);
+  });
+
   it('sends leave when a retransmitted initial join times out while resume hold is active', async () => {
     vi.spyOn(crypto, 'randomUUID').mockReturnValue('req-1');
     const first = await connected();

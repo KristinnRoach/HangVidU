@@ -45,6 +45,10 @@ interface RelaySubscription {
   handler: (data: unknown) => void;
 }
 
+// Bounds the resume hold if the server never answers a resume on an open
+// socket. On expiry the adapter falls back to the non-evicted path.
+const RESUME_ACK_TIMEOUT_MS = 5_000;
+
 const membershipLostHandlers = new Set<(roomId: string) => void>();
 
 /** Called when this endpoint loses its room for good: another endpoint of the
@@ -86,6 +90,7 @@ export function createDoRoomSignaling({
   // evicted resume can discard stale relays and reset local pairs cleanly.
   let awaitingResumeAck = false;
   const pendingResumeMessages: ServerMessage[] = [];
+  let resumeAckTimer: ReturnType<typeof setTimeout> | undefined;
   let pendingJoin:
     | {
         resolve: () => void;
@@ -94,7 +99,13 @@ export function createDoRoomSignaling({
       }
     | undefined;
 
+  function clearResumeAckTimer() {
+    clearTimeout(resumeAckTimer);
+    resumeAckTimer = undefined;
+  }
+
   function resetResumeState(clearQueued = false) {
+    clearResumeAckTimer();
     awaitingResumeAck = false;
     pendingResumeMessages.length = 0;
     if (clearQueued) socket.clearQueue();
@@ -159,6 +170,7 @@ export function createDoRoomSignaling({
   function handleResumeAck(evicted: boolean): void {
     const buffered = pendingResumeMessages.splice(0);
     awaitingResumeAck = false;
+    clearResumeAckTimer();
 
     if (!evicted) {
       socket.releaseQueue();
@@ -287,6 +299,13 @@ export function createDoRoomSignaling({
       awaitingResumeAck = true;
       pendingResumeMessages.length = 0;
       socket.holdQueue();
+      clearResumeAckTimer();
+      resumeAckTimer = setTimeout(() => {
+        resumeAckTimer = undefined;
+        if (!awaitingResumeAck) return;
+        console.warn('[signaling] resume not acknowledged; releasing hold');
+        handleResumeAck(false);
+      }, RESUME_ACK_TIMEOUT_MS);
     }
   });
 
@@ -321,7 +340,10 @@ export function createDoRoomSignaling({
 
   return {
     join(peerId, data) {
-      if (pendingJoin) return Promise.reject(new Error('join already pending'));
+      // A resume is a pending join too: its ack carries the old request ID,
+      // so a replacement join would wait behind a hold nothing releases.
+      if (pendingJoin || awaitingResumeAck)
+        return Promise.reject(new Error('join already pending'));
       registration = {
         peerId,
         requestId: crypto.randomUUID(),
