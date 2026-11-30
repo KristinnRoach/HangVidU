@@ -15,8 +15,6 @@ const mocks = vi.hoisted(() => ({
   inviteOutcome: () => null,
   user: vi.fn(() => null),
   roomState: vi.fn(() => 'idle'),
-  room: vi.fn(() => undefined),
-  members: vi.fn(() => []),
   remoteMemberStreams: vi.fn(() => [{}]),
   startCall: vi.fn(),
   showToast: vi.fn(),
@@ -39,7 +37,6 @@ vi.mock('@stores/contacts-store', () => ({
 vi.mock('../call-handshake.js', () => ({
   useCallHandshake: () => ({
     reconnectStatus: () => 'connected',
-    memberConnectionStatuses: () => new Map(),
     outgoingCall: () => null,
     inviteOutcome: () => mocks.inviteOutcome(),
     cancelOutgoing: () => {},
@@ -50,8 +47,6 @@ vi.mock('../call-handshake.js', () => ({
 vi.mock('@shared/p2p-context.js', () => ({
   useP2PContext: () => ({
     state: mocks.roomState,
-    room: mocks.room,
-    members: mocks.members,
     remoteMemberStreams: mocks.remoteMemberStreams,
   }),
 }));
@@ -68,8 +63,6 @@ afterEach(() => {
   vi.useRealTimers();
   mocks.user.mockReset();
   mocks.roomState.mockReset();
-  mocks.room.mockReset();
-  mocks.members.mockReset().mockReturnValue([]);
   mocks.remoteMemberStreams.mockReset();
   mocks.showToast.mockClear();
   window.history.replaceState(null, '', '/');
@@ -206,22 +199,4 @@ it('lets a signed-in participant copy a room link after someone joins', async ()
     if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
     else delete navigator.clipboard;
   }
-});
-
-it('hides the room-empty waiting message once a remote member is present even without a stream', () => {
-  mocks.roomState.mockReturnValue('joined');
-  mocks.room.mockReturnValue({ peerId: 'me:1' });
-  const [members, setMembers] = createSignal(['me:1']);
-  mocks.members.mockImplementation(members);
-  mocks.remoteMemberStreams.mockReturnValue([]);
-
-  render(() => <ActiveCallRoom media={media} holdTopBar={() => () => {}} />);
-  expect(
-    screen.getByText('Waiting for the other person to connect...'),
-  ).toBeTruthy();
-
-  setMembers(['me:1', 'peer:1']);
-  expect(
-    screen.queryByText('Waiting for the other person to connect...'),
-  ).toBeNull();
 });

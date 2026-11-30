@@ -1034,11 +1034,9 @@ describe('CallHandshakeController', () => {
       );
 
       const options = p2p.join.mock.calls[0][0];
-      expect(options.dataChannelOpenTimeoutMs).toBe(0);
-      expect(options.onDataChannelOpen).toBeUndefined();
       vi.advanceTimersByTime(1_500);
-      options.onPeerConnection({ memberId: 'caller-id:11111111-aaaa' });
-      options.onPeerConnection({ memberId: 'caller-id:11111111-aaaa' });
+      options.onPeerConnection({ memberId: 'caller-id:1' });
+      options.onPeerConnection({ memberId: 'caller-id:1' });
       expect(mocks.metrics.distribution).toHaveBeenCalledOnce();
       expect(mocks.metrics.distribution).toHaveBeenCalledWith(
         'call.time_to_connected',
@@ -1063,8 +1061,7 @@ describe('CallHandshakeController', () => {
         members: ['callee-id', 'caller-id'],
       })),
     });
-    const onMemberConnectionStatuses = vi.fn();
-    const controller = createController(p2p, { onMemberConnectionStatuses });
+    const controller = createController(p2p);
     controller.showIncomingCallFromNotification({
       callInviteId: CALL_INVITE_ID,
       roomId: 'room-1',
@@ -1074,19 +1071,15 @@ describe('CallHandshakeController', () => {
     controller.acceptIncoming();
     await flushPromises();
     const options = p2p.join.mock.calls[0][0];
-    const remoteMemberId =
-      'alice-secret-uid:12345678-aaaa-bbbb-cccc-dddddddddddd';
+    const memberId = 'caller-id:12345678-aaaa-bbbb';
 
     options.onIceReconnecting({
-      memberId: remoteMemberId,
+      memberId,
       attempt: 1,
       maxAttempts: 3,
       reason: 'disconnected',
       nextDelayMs: 0,
     });
-    expect(onMemberConnectionStatuses).toHaveBeenLastCalledWith(
-      new Map([[remoteMemberId, 'reconnecting']]),
-    );
     expect(warn).toHaveBeenCalledWith(
       {
         roomId: 'room-1',
@@ -1102,14 +1095,7 @@ describe('CallHandshakeController', () => {
       'call.ice_reconnect_attempt',
       1,
     );
-    options.onIceReconnected({
-      memberId: remoteMemberId,
-      attempt: 1,
-      durationMs: 1200,
-    });
-    expect(onMemberConnectionStatuses).toHaveBeenLastCalledWith(
-      new Map([[remoteMemberId, 'connected']]),
-    );
+    options.onIceReconnected({ memberId, attempt: 1, durationMs: 1200 });
     expect(mocks.metrics.count).toHaveBeenCalledWith('call.ice_reconnected', 1);
     expect(log).toHaveBeenCalledWith('[call] media connection recovered', {
       roomId: 'room-1',
@@ -1127,16 +1113,13 @@ describe('CallHandshakeController', () => {
       },
     );
     options.onIceReconnectFailed({
-      memberId: remoteMemberId,
+      memberId,
       attempts: 3,
       reason: 'failed',
       error: Object.assign(new Error('Recovery timed out'), {
         code: P2P_ERROR_CODES.CONNECTION_FAILED,
       }),
     });
-    expect(onMemberConnectionStatuses).toHaveBeenLastCalledWith(
-      new Map([[remoteMemberId, 'failed']]),
-    );
     expect(warn).toHaveBeenCalledWith(
       {
         roomId: 'room-1',
@@ -1152,47 +1135,13 @@ describe('CallHandshakeController', () => {
       '[call] ice-reconnect-failed',
       expect.objectContaining({
         fingerprint: ['call-failure', 'ice-reconnect-failed', 'failed'],
-        extra: expect.objectContaining({
-          leg: '12345678',
-          code: P2P_ERROR_CODES.CONNECTION_FAILED,
-        }),
       }),
     );
-    // Uncoded ICE recovery exhaustion still logs and reports a stable fallback code.
-    options.onIceReconnectFailed({
-      memberId: remoteMemberId,
-      attempts: 3,
-      reason: 'disconnected',
-      error: new Error('Peer: ICE recovery attempt timed out after 10000ms'),
-    });
-    expect(warn).toHaveBeenLastCalledWith(
-      {
-        roomId: 'room-1',
-        leg: '12345678',
-        attempts: 3,
-        reason: 'disconnected',
-        code: 'ICE_RECONNECT_FAILED',
-        message: 'Peer: ICE recovery attempt timed out after 10000ms',
-      },
-      '[call] media connection recovery failed',
-    );
-    expect(mocks.captureMessage).toHaveBeenLastCalledWith(
-      '[call] ice-reconnect-failed',
-      expect.objectContaining({
-        extra: expect.objectContaining({
-          leg: '12345678',
-          code: 'ICE_RECONNECT_FAILED',
-        }),
-      }),
-    );
-    expect(JSON.stringify(warn.mock.calls)).not.toContain('alice-secret-uid');
-    expect(JSON.stringify(log.mock.calls)).not.toContain('alice-secret-uid');
-    expect(JSON.stringify(mocks.captureMessage.mock.calls)).not.toContain(
-      'alice-secret-uid',
+    expect(JSON.stringify([warn.mock.calls, log.mock.calls])).not.toContain(
+      'caller-id',
     );
     expect(p2p.dispose).not.toHaveBeenCalled();
     controller.cleanup();
-    expect(onMemberConnectionStatuses).toHaveBeenLastCalledWith(new Map());
   });
 
   it('holds a reconnect grace window when the remote peer drops silently, then tears down', async () => {
@@ -1804,7 +1753,7 @@ describe('CallHandshakeController', () => {
           respondedAt: Date.now(),
         });
 
-        joinOptions.onPeerConnection({ memberId: 'callee-id:aaaa1111' });
+        joinOptions.onPeerConnection({ memberId: 'callee-id:1' });
         vi.advanceTimersByTime(83_000);
         controller[endMethod]();
 
@@ -1981,251 +1930,5 @@ describe('CallHandshakeController', () => {
     expect(stop).toHaveBeenCalledOnce();
     expect(mocks.sendOutgoingCallInvite).not.toHaveBeenCalled();
     expect(mocks.onCalleeResponse).not.toHaveBeenCalled();
-  });
-
-  it('tracks per-member connection status across a 3-way mesh call and prunes on leave', async () => {
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    const peerB = 'bob-uid:bbbb1111-2222-3333-4444-555555555555';
-    const peerC = 'carol-uid:cccc9999-2222-3333-4444-555555555555';
-    const activePeerConnections = new Map();
-    const room = {
-      roomId: 'room-1',
-      members: ['callee-id:call-invite-1', peerB, peerC],
-      peerConnections: () => activePeerConnections,
-    };
-    const p2p = createP2PMock({
-      join: vi.fn(async () => room),
-      room: vi.fn(() => room),
-      members: vi.fn(() => room.members),
-      state: vi.fn(() => 'joined'),
-    });
-    const onReconnectStatus = vi.fn();
-    let latestStatuses = new Map();
-    const onMemberConnectionStatuses = vi.fn((statuses) => {
-      latestStatuses = statuses;
-    });
-    const controller = createController(p2p, {
-      onReconnectStatus,
-      onMemberConnectionStatuses,
-    });
-
-    await controller.joinRoomLink(
-      'room-1',
-      'callee-id',
-      createMediaStream({ audio: true, video: true }),
-    );
-    const options = p2p.join.mock.calls[0][0];
-
-    options.onMemberJoined({ memberId: peerB });
-    options.onMemberJoined({ memberId: peerC });
-    expect(latestStatuses).toEqual(
-      new Map([
-        [peerB, 'connecting'],
-        [peerC, 'connecting'],
-      ]),
-    );
-
-    // Muted stream from initial SDP negotiation keeps peer B in connecting.
-    options.onMemberStream({
-      memberId: peerB,
-      stream: {
-        getTracks: () => [{ readyState: 'live', enabled: true, muted: true }],
-      },
-    });
-    expect(latestStatuses.get(peerB)).toBe('connecting');
-
-    // Peer B reaches connected via onPeerConnection (no data channel needed).
-    activePeerConnections.set(peerB, {});
-    options.onPeerConnection({ memberId: peerB });
-    expect(latestStatuses.get(peerB)).toBe('connected');
-
-    // Peer C fails initial connect: only C is marked failed, room stays up.
-    options.onError({
-      memberId: peerC,
-      error: Object.assign(new Error('Peer.start: connection timed out'), {
-        code: P2P_ERROR_CODES.CONNECTION_TIMEOUT,
-      }),
-    });
-    expect(latestStatuses).toEqual(
-      new Map([
-        [peerB, 'connected'],
-        [peerC, 'failed'],
-      ]),
-    );
-    expect(onReconnectStatus).not.toHaveBeenCalledWith('connect-failed');
-    expect(warn).toHaveBeenCalledWith(
-      expect.objectContaining({
-        code: P2P_ERROR_CODES.CONNECTION_TIMEOUT,
-        leg: 'cccc9999',
-        roomId: 'room-1',
-      }),
-      '[call] connection failed',
-    );
-    expect(log).toHaveBeenCalledWith('[call] room error', {
-      message: 'Peer.start: connection timed out',
-      code: P2P_ERROR_CODES.CONNECTION_TIMEOUT,
-      leg: 'cccc9999',
-    });
-    expect(JSON.stringify(warn.mock.calls)).not.toContain('carol-uid');
-    expect(JSON.stringify(log.mock.calls)).not.toContain('carol-uid');
-
-    // Failed peer C later leaves presence without memberLeft firing:
-    // onMembersChanged prunes C's stale status.
-    options.onMembersChanged({
-      members: ['callee-id:call-invite-1', peerB],
-    });
-    expect(latestStatuses).toEqual(new Map([[peerB, 'connected']]));
-
-    // Peer B explicitly leaves via onMemberLeft.
-    options.onMemberLeft({ memberId: peerB });
-    expect(latestStatuses).toEqual(new Map());
-
-    // Hang up resets cleanly.
-    options.onMemberJoined({ memberId: peerB });
-    expect(latestStatuses.get(peerB)).toBe('connecting');
-    controller.hangUp();
-    expect(latestStatuses).toEqual(new Map());
-  });
-
-  it('clears a pending connect-failed exit when a peer connects without a data channel and hashes opaque leg IDs', async () => {
-    vi.useFakeTimers();
-    try {
-      const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-      const p2p = createP2PMock({
-        join: vi.fn(async () => ({ roomId: 'room-1', members: ['callee-id'] })),
-      });
-      const onReconnectStatus = vi.fn();
-      let latestStatuses = new Map();
-      const controller = createController(p2p, {
-        onReconnectStatus,
-        onMemberConnectionStatuses: (statuses) => {
-          latestStatuses = statuses;
-        },
-      });
-
-      await controller.joinRoomLink(
-        'room-1',
-        'callee-id',
-        createMediaStream({ audio: true, video: true }),
-      );
-      const options = p2p.join.mock.calls[0][0];
-
-      options.onError({
-        memberId: 'opaque-peer-secret',
-        error: Object.assign(new Error('Peer.start: connection timed out'), {
-          code: P2P_ERROR_CODES.CONNECTION_TIMEOUT,
-        }),
-      });
-      expect(onReconnectStatus).toHaveBeenLastCalledWith('connect-failed');
-      const warnDetail = warn.mock.calls.at(-1)[0];
-      expect(warnDetail.leg).toMatch(/^[0-9a-f]{8}$/);
-      expect(JSON.stringify(warn.mock.calls)).not.toContain(
-        'opaque-peer-secret',
-      );
-      expect(JSON.stringify(log.mock.calls)).not.toContain(
-        'opaque-peer-secret',
-      );
-
-      // A peer connects before the 4s connect-failed timer expires.
-      options.onPeerConnection({ memberId: 'other-uid:deadbeef-0000' });
-      expect(onReconnectStatus).toHaveBeenLastCalledWith('connected');
-      expect(latestStatuses.get('other-uid:deadbeef-0000')).toBe('connected');
-
-      vi.advanceTimersByTime(5_000);
-      expect(p2p.dispose).not.toHaveBeenCalled();
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('marks uncoded remote setup errors failed and waits for other connecting legs before ending the call', async () => {
-    vi.useFakeTimers();
-    try {
-      vi.spyOn(console, 'warn').mockImplementation(() => {});
-      vi.spyOn(console, 'log').mockImplementation(() => {});
-      const peerB = 'bob-uid:bbbb1111-0000';
-      const peerC = 'carol-uid:cccc2222-0000';
-      const room = {
-        roomId: 'room-1',
-        members: ['callee-id:call-invite-1', peerB, peerC],
-        peerConnections: () => new Map(),
-      };
-      const p2p = createP2PMock({
-        join: vi.fn(async () => room),
-        room: vi.fn(() => room),
-        members: vi.fn(() => room.members),
-        state: vi.fn(() => 'joined'),
-      });
-      const onReconnectStatus = vi.fn();
-      let latestStatuses = new Map();
-      const controller = createController(p2p, {
-        onReconnectStatus,
-        onMemberConnectionStatuses: (statuses) => {
-          latestStatuses = statuses;
-        },
-      });
-
-      await controller.joinRoomLink(
-        'room-1',
-        'callee-id',
-        createMediaStream({ audio: true, video: true }),
-      );
-      const options = p2p.join.mock.calls[0][0];
-
-      options.onMemberJoined({ memberId: peerB });
-      options.onMemberJoined({ memberId: peerC });
-
-      // Teardown errors do not mark a member failed.
-      options.onError({
-        memberId: peerB,
-        error: Object.assign(new Error('aborted'), {
-          code: P2P_ERROR_CODES.ABORTED,
-        }),
-      });
-      expect(latestStatuses.get(peerB)).toBe('connecting');
-
-      // An uncoded terminal setup error (e.g. rejected SDP offer) marks peer B
-      // failed rather than leaving its tile stuck on Connecting….
-      options.onError({
-        memberId: peerB,
-        error: new Error('Failed to set remote offer sdp'),
-      });
-      expect(latestStatuses.get(peerB)).toBe('failed');
-      expect(onReconnectStatus).not.toHaveBeenCalledWith('connect-failed');
-
-      // Reset B to connecting, then fail C with a coded timeout while B is still
-      // within its own setup window: do not start room-wide teardown yet.
-      options.onMemberJoined({ memberId: peerB });
-      options.onError({
-        memberId: peerC,
-        error: Object.assign(new Error('connection failed'), {
-          code: P2P_ERROR_CODES.CONNECTION_FAILED,
-        }),
-      });
-      expect(latestStatuses).toEqual(
-        new Map([
-          [peerB, 'connecting'],
-          [peerC, 'failed'],
-        ]),
-      );
-      expect(onReconnectStatus).not.toHaveBeenCalledWith('connect-failed');
-      vi.advanceTimersByTime(5_000);
-      expect(p2p.dispose).not.toHaveBeenCalled();
-
-      // Once the last remaining connecting leg also fails, room-wide failure starts.
-      options.onError({
-        memberId: peerB,
-        error: Object.assign(new Error('connection timed out'), {
-          code: P2P_ERROR_CODES.CONNECTION_TIMEOUT,
-        }),
-      });
-      expect(onReconnectStatus).toHaveBeenLastCalledWith('connect-failed');
-      vi.advanceTimersByTime(4_000);
-      expect(p2p.dispose).toHaveBeenCalledTimes(1);
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });

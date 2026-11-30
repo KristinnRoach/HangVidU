@@ -31,7 +31,6 @@ import type {
   CallHandshakeState,
   CallReconnectStatus,
   InviteOutcome,
-  MemberConnectionStatus,
   OutgoingCall,
   StartCallDetails,
 } from './call-types.js';
@@ -49,9 +48,6 @@ type CallHandshakeContextValue = {
   media: Accessor<CallMedia | undefined>;
   inviteOutcome: Accessor<InviteOutcome | null>;
   reconnectStatus: Accessor<CallReconnectStatus>;
-  memberConnectionStatuses: Accessor<
-    ReadonlyMap<string, MemberConnectionStatus>
-  >;
   incomingCall: Accessor<MailboxInvite | null>;
   outgoingCall: Accessor<OutgoingCall | null>;
   /** Calling this contact can't work: they're in the call, an add-invite is
@@ -154,9 +150,6 @@ export function CallHandshakeProvider(props: ParentProps) {
   );
   const [reconnectStatus, setReconnectStatus] =
     createSignal<CallReconnectStatus>('connected');
-  const [memberConnectionStatuses, setMemberConnectionStatuses] = createSignal<
-    ReadonlyMap<string, MemberConnectionStatus>
-  >(new Map());
   let releaseReloadHold: (() => void) | undefined;
 
   createScreenWakeLock(
@@ -220,7 +213,6 @@ export function CallHandshakeProvider(props: ParentProps) {
     onStateChange: setHandshakeState,
     onInviteOutcome: setInviteOutcome,
     onReconnectStatus: setReconnectStatus,
-    onMemberConnectionStatuses: setMemberConnectionStatuses,
   });
 
   onCleanup(
@@ -247,7 +239,6 @@ export function CallHandshakeProvider(props: ParentProps) {
     media,
     inviteOutcome,
     reconnectStatus,
-    memberConnectionStatuses,
     incomingCall,
     outgoingCall,
     isCallDisabled: (uid) => {

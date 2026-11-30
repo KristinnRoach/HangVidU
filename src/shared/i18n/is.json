@@ -39,8 +39,6 @@
   "call.connecting": "Tengist…",
   "call.interrupted": "Tenging rofnaði. Reyni að tengjast aftur…",
   "call.reconnecting": "Reyni að endurtengja…",
-  "call.connection_lost": "Tenging rofnaði",
-  "call.reconnect": "Endurtengja",
   "call.reconnect_failed": "Ekki tókst að endurtengja",
   "call.connect_failed": "Ekki tókst að tengja. Prófaðu aftur eða skiptu um net.",
   "call.start_failed_reload": "Ekki tókst að hefja símtal. Endurhladdu appinu og reyndu aftur.",

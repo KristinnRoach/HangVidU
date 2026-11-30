@@ -62,9 +62,7 @@ describe('MemberStreams', () => {
       equals: false,
     });
     mocks.p2p = {
-      room: () => ({ peerId: 'self' }),
       localStream,
-      members: () => ['self'],
       memberCount: () => 2,
       memberPresence: () => [],
       remoteMemberStreams: () => [],
@@ -91,9 +89,7 @@ describe('MemberStreams', () => {
     const [outline, setOutline] = createSignal(false);
     const [ready, setReady] = createSignal(false);
     mocks.p2p = {
-      room: () => ({ peerId: 'self' }),
       localStream: () => local,
-      members: () => ['self', 'remote'],
       memberCount: () => 2,
       memberPresence: () => [{ memberId: 'remote', data: { cameraOn: true } }],
       remoteMemberStreams: () => [{ memberId: 'remote', stream: remote }],
@@ -164,9 +160,7 @@ describe('MemberStreams', () => {
     const [status, setStatus] = createSignal('preparing');
     const [preview, setPreview] = createSignal();
     mocks.p2p = {
-      room: () => ({ peerId: 'self' }),
       localStream: () => local,
-      members: () => ['self', 'remote'],
       memberCount: () => 2,
       memberPresence: () => [{ memberId: 'remote', data: { cameraOn: true } }],
       remoteMemberStreams: () => [{ memberId: 'remote', stream: remote }],
@@ -224,9 +218,7 @@ describe('MemberStreams', () => {
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
     const remoteStream = new FakeStream([new FakeTrack('audio')]);
     mocks.p2p = {
-      room: () => ({ peerId: 'self' }),
       localStream: () => undefined,
-      members: () => ['self', 'remote-member'],
       memberCount: () => 2,
       memberPresence: () => [],
       remoteMemberStreams: () => [
@@ -239,78 +231,5 @@ describe('MemberStreams', () => {
     ));
 
     expect(container.querySelector('video').muted).toBe(true);
-  });
-
-  it('renders tiles for all remote members in p2p.members() with per-tile status even without a stream', () => {
-    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
-    const local = new FakeStream([new FakeTrack('video')]);
-    const peerBStream = new FakeStream([new FakeTrack('video')]);
-    const [streams, setStreams] = createSignal([
-      { memberId: 'b:1', stream: peerBStream },
-    ]);
-    const [statuses, setStatuses] = createSignal(
-      new Map([
-        ['b:1', 'connected'],
-        ['c:1', 'connecting'],
-      ]),
-    );
-    mocks.p2p = {
-      room: () => ({ peerId: 'me:1' }),
-      localStream: () => local,
-      members: () => ['me:1', 'b:1', 'c:1'],
-      memberCount: () => 3,
-      memberPresence: () => [
-        { memberId: 'b:1', data: { cameraOn: true, micOn: true } },
-        { memberId: 'c:1', data: { cameraOn: true, micOn: true } },
-      ],
-      remoteMemberStreams: streams,
-    };
-    const onReconnectMember = vi.fn();
-
-    const { container, getByRole } = render(() => (
-      <MemberStreams
-        media={fakeMedia}
-        remoteAudioMuted={false}
-        memberConnectionStatuses={statuses()}
-        onReconnectMember={onReconnectMember}
-      />
-    ));
-
-    // Self-preview + peer B (live video) + peer C (connecting, no stream yet).
-    const videos = container.querySelectorAll('video');
-    expect(videos).toHaveLength(3);
-    expect(videos[1].hidden).toBe(false);
-    expect(videos[2].hidden).toBe(true);
-    expect(getByRole('status').textContent).toBe('Connecting…');
-
-    // Peer C transitions to reconnecting, then failed.
-    setStatuses(
-      new Map([
-        ['b:1', 'connected'],
-        ['c:1', 'reconnecting'],
-      ]),
-    );
-    expect(getByRole('status').textContent).toBe('Reconnecting…');
-    expect(videos[1].hidden).toBe(false);
-
-    setStatuses(
-      new Map([
-        ['b:1', 'connected'],
-        ['c:1', 'failed'],
-      ]),
-    );
-    expect(getByRole('status').textContent).toBe('Connection lost');
-    fireEvent.click(getByRole('button', { name: 'Reconnect' }));
-    expect(onReconnectMember).toHaveBeenCalledExactlyOnceWith('c:1');
-
-    // Even if peer B's stream drops while B stays in members(), its tile stays rendered.
-    setStreams([]);
-    setStatuses(
-      new Map([
-        ['b:1', 'reconnecting'],
-        ['c:1', 'failed'],
-      ]),
-    );
-    expect(container.querySelectorAll('video')).toHaveLength(3);
   });
 });

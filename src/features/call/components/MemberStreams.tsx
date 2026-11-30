@@ -2,38 +2,20 @@ import {
   captureOutline,
   captureFeatureContours,
 } from '../face-mask/capture-template';
-import { createMemo, For, Show } from 'solid-js';
+import { For, Show } from 'solid-js';
 import { Camera, Check, Frame, RotateCcw, SwitchCamera, X } from 'lucide-solid';
 import { useP2PContext } from '@shared/p2p-context.js';
 import { ParticipantMedia } from './ParticipantMedia';
 import type { CallMedia } from '../call-media';
-import type { MemberConnectionStatus } from '../call-types.js';
 import styles from './MemberStreams.module.css';
 
 type MemberStreamsProps = {
   media: CallMedia;
   remoteAudioMuted: boolean;
-  memberConnectionStatuses?: ReadonlyMap<string, MemberConnectionStatus>;
-  hideMemberStatus?: boolean;
-  onReconnectMember?: (memberId: string) => void;
 };
 
 export function MemberStreams(props: MemberStreamsProps) {
   const p2p = useP2PContext();
-  const remoteStreamsByMember = createMemo(
-    () =>
-      new Map(
-        p2p
-          .remoteMemberStreams()
-          .map((entry) => [entry.memberId, entry.stream]),
-      ),
-  );
-  // Render a tile for every remote member present in the room, not only those
-  // with an active stream, so connecting/reconnecting/failed peers stay visible.
-  const remoteMembers = createMemo(() => {
-    const localPeerId = p2p.room()?.peerId;
-    return p2p.members().filter((memberId) => memberId !== localPeerId);
-  });
   const isGroup = () => p2p.memberCount() > 2;
   // cameraOn flag published by that member via room member data
   // (undefined until their first publish → treated as camera off).
@@ -49,12 +31,6 @@ export function MemberStreams(props: MemberStreamsProps) {
     p2p.memberPresence().find((member) => member.memberId === memberId)?.data
       ?.screenShare === true;
 
-  const memberConnectionStatus = (memberId: string): MemberConnectionStatus => {
-    const tracked = props.memberConnectionStatuses?.get(memberId);
-    if (tracked) return tracked;
-    return remoteStreamsByMember().has(memberId) ? 'connected' : 'connecting';
-  };
-
   return (
     <div class={styles.roomMembers} classList={{ [styles.group!]: isGroup() }}>
       <Show when={p2p.localStream()}>
@@ -64,7 +40,7 @@ export function MemberStreams(props: MemberStreamsProps) {
           <ParticipantMedia
             stream={props.media.faceMaskPreview?.() ?? p2p.localStream()!}
             variant='self-preview'
-            fillGroupSlot={isGroup() && remoteMembers().length === 3}
+            fillGroupSlot={isGroup() && p2p.remoteMemberStreams().length === 3}
             videoEnabled={props.media.cameraOn() || props.media.screenSharing()}
             audioEnabled={props.media.micOn()}
             screenShare={props.media.screenSharing()}
@@ -80,41 +56,27 @@ export function MemberStreams(props: MemberStreamsProps) {
           </ParticipantMedia>
         )}
       </Show>
-      <For each={remoteMembers()}>
-        {(memberId) => {
-          const stream = () => remoteStreamsByMember().get(memberId);
-          return (
-            <ParticipantMedia
-              stream={stream()}
-              connectionStatus={memberConnectionStatus(memberId)}
-              hideStatus={props.hideMemberStatus}
-              onReconnect={
-                props.onReconnectMember
-                  ? () => props.onReconnectMember?.(memberId)
-                  : undefined
-              }
-              videoEnabled={memberCameraOn(memberId)}
-              audioEnabled={memberMicOn(memberId)}
-              screenShare={memberScreenShare(memberId)}
-              remoteAudioMuted={props.remoteAudioMuted}
-              groupTile={isGroup()}
-              previewUncropped={
-                stream() ? capturingFrom(props.media, stream()) : false
-              }
-              overlay={(aspect) => (
-                <Show when={stream()}>
-                  {(activeStream) => (
-                    <FaceMaskOutline
-                      media={props.media}
-                      aspect={aspect}
-                      stream={activeStream()}
-                    />
-                  )}
-                </Show>
-              )}
-            />
-          );
-        }}
+      <For each={p2p.remoteMemberStreams()}>
+        {(stream) => (
+          <ParticipantMedia
+            stream={stream.stream}
+            videoEnabled={memberCameraOn(stream.memberId)}
+            audioEnabled={memberMicOn(stream.memberId)}
+            screenShare={memberScreenShare(stream.memberId)}
+            remoteAudioMuted={props.remoteAudioMuted}
+            groupTile={isGroup()}
+            previewUncropped={capturingFrom(props.media, stream.stream)}
+            overlay={(aspect) => (
+              <>
+                <FaceMaskOutline
+                  media={props.media}
+                  aspect={aspect}
+                  stream={stream.stream}
+                />
+              </>
+            )}
+          />
+        )}
       </For>
     </div>
   );

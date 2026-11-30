@@ -20,9 +20,7 @@ it('fills adjoining group tiles with cameras and contains screen shares', () => 
   }));
   const [sharing, setSharing] = createSignal(false);
   mocks.p2p = {
-    room: () => ({ peerId: 'self' }),
     localStream: () => undefined,
-    members: () => ['self', ...peers.map(({ memberId }) => memberId)],
     memberCount: () => peers.length + 1,
     memberPresence: () => [{ memberId: 'b', data: { screenShare: sharing() } }],
     remoteMemberStreams: () => peers,
@@ -70,9 +68,7 @@ it('uses the first cell for the same self-preview in wide four-person calls', ()
     })),
   );
   mocks.p2p = {
-    room: () => ({ peerId: 'self' }),
     localStream: () => local,
-    members: () => ['self', ...peers().map(({ memberId }) => memberId)],
     memberCount: () => peers().length + 1,
     memberPresence: () => [],
     remoteMemberStreams: peers,
@@ -120,58 +116,4 @@ it('uses the first cell for the same self-preview in wide four-person calls', ()
   expect(getComputedStyle(self).objectFit).toBe('cover');
   setCapturing(true);
   expect(getComputedStyle(self).objectFit).toBe('contain');
-});
-
-it('keeps the 2x2 grid when one of three remote members has no stream yet', () => {
-  const local = new MediaStream();
-  const activePeers = ['a', 'b'].map((memberId) => ({
-    memberId,
-    stream: new MediaStream(),
-  }));
-  mocks.p2p = {
-    room: () => ({ peerId: 'self' }),
-    localStream: () => local,
-    members: () => ['self', 'a', 'b', 'c'],
-    memberCount: () => 4,
-    memberPresence: () => [],
-    remoteMemberStreams: () => activePeers,
-  };
-  const media = {
-    cameraOn: () => false,
-    micOn: () => false,
-    screenSharing: () => false,
-    faceMaskCapturing: () => false,
-    faceMaskCaptureTrack: () => undefined,
-    faceMaskOutline: () => false,
-    remoteCaptureAvailable: () => false,
-  };
-  const { container } = render(() => (
-    <div style={{ width: '600px', height: '360px' }}>
-      <div class={roomStyles.room}>
-        <MemberStreams
-          media={media}
-          remoteAudioMuted={false}
-          memberConnectionStatuses={
-            new Map([
-              ['a', 'connected'],
-              ['b', 'connected'],
-              ['c', 'failed'],
-            ])
-          }
-        />
-      </div>
-    </div>
-  ));
-
-  const videos = [...container.querySelectorAll('video')];
-  expect(videos).toHaveLength(4);
-  const [self, topRight, bottomLeft, bottomRight] = videos;
-  const tile = (video) => video.parentElement.getBoundingClientRect();
-
-  expect(getComputedStyle(self.parentElement).position).toBe('relative');
-  expect(tile(self).right).toBeCloseTo(tile(topRight).left);
-  expect(tile(bottomLeft).right).toBeCloseTo(tile(bottomRight).left);
-  expect(tile(self).bottom).toBeCloseTo(tile(bottomLeft).top);
-  expect(tile(topRight).bottom).toBeCloseTo(tile(bottomRight).top);
-  expect(bottomRight.parentElement.textContent).toContain('Connection lost');
 });
