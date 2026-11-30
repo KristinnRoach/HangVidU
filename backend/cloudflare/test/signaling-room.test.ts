@@ -10,6 +10,7 @@ import {
   ROOM_MEMBER_LIMIT,
   type ServerMessage,
 } from '../../../shared/signaling/protocol';
+import { DROP_GRACE_MS } from '../src/realtime/signaling-room';
 
 /** Open a hibernatable WS straight to the DO (bypasses the Worker auth layer). */
 async function connect(
@@ -67,6 +68,24 @@ async function nextMembers(
     if (ids.join() === expected.join()) return ids;
   }
   return [];
+}
+
+/** Backdate pending-drop expiries past now and run the DO alarm. */
+async function expirePendingDrops(roomId: string): Promise<void> {
+  const stub = env.SIGNALING_ROOM.getByName(roomId);
+  await runInDurableObject(stub, async (_instance, state) => {
+    const drops =
+      (await state.storage.get<Array<Record<string, unknown>>>(
+        'pending-drops',
+      )) ?? [];
+    if (!drops.length) return;
+    await state.storage.put(
+      'pending-drops',
+      drops.map((drop) => ({ ...drop, expiresAt: Date.now() - 1 })),
+    );
+    await state.storage.setAlarm(Date.now() + 1_000);
+  });
+  await runDurableObjectAlarm(stub);
 }
 
 describe('SignalingRoom', () => {
@@ -408,7 +427,8 @@ describe('SignalingRoom', () => {
     b.send({ t: 'join', peerId: 'peer-b' });
     await nextMembers(b, ['peer-a', 'peer-b']);
 
-    // peer-a's socket died unnoticed; it reconnects only after peer-b left.
+    // peer-a's socket died unnoticed; it reconnects only after peer-b left
+    // and its own drop-grace slot expired.
     b.send({ t: 'leave' });
     expect(await b.next()).toEqual({
       t: 'peers',
@@ -416,6 +436,8 @@ describe('SignalingRoom', () => {
       departed: ['peer-b'],
     });
     a.close();
+    await a.closed;
+    await expirePendingDrops('room-missed-leave');
     expect(await b.next()).toEqual({ t: 'peers', peers: [] });
     await evictDurableObject(env.SIGNALING_ROOM.getByName('room-missed-leave'));
     const reconnected = await connect('room-missed-leave');
@@ -520,12 +542,291 @@ describe('SignalingRoom', () => {
     b.send({ t: 'join', peerId: 'peer-b' });
     await nextMembers(a, ['peer-a', 'peer-b']);
 
-    // Socket close (no `leave`) → member gone, but NO `departed` (strict equality
-    // fails if the field is present), so the client treats it as a drop.
+    // Socket close (no `leave`) holds presence across the drop-grace window,
+    // then removes the member with NO `departed` entry once grace expires.
     b.close();
+    await b.closed;
+    await expirePendingDrops('room-dropped');
     expect(await a.next()).toEqual({
       t: 'peers',
       peers: [{ peerId: 'peer-a' }],
+    });
+  });
+
+  it('holds presence across DO eviction during drop grace and resumes without eviction', async () => {
+    const roomId = 'drop-grace-resume';
+    const stub = env.SIGNALING_ROOM.getByName(roomId);
+    const a = await connect(roomId, 'peer-a');
+    await a.next();
+    a.send({ t: 'join', peerId: 'peer-a' });
+    await a.next();
+
+    const b = await connect(roomId, 'peer-b');
+    await b.next();
+    b.send({ t: 'join', peerId: 'peer-b', data: { micOn: true } });
+    await nextMembers(a, ['peer-a', 'peer-b']);
+    await nextMembers(b, ['peer-a', 'peer-b']);
+
+    // Silent close enters drop grace without notifying peer-a.
+    b.close();
+    await b.closed;
+    await evictDurableObject(stub);
+
+    const watcher = await connect(roomId, 'watcher');
+    expect(await watcher.next()).toEqual({
+      t: 'peers',
+      peers: [
+        { peerId: 'peer-a' },
+        { peerId: 'peer-b', data: { micOn: true } },
+      ],
+    });
+
+    // Reconnecting before grace expires preserves join order and does NOT set evicted.
+    const bReconnected = await connect(roomId, 'peer-b', true);
+    await bReconnected.next();
+    bReconnected.send({
+      t: 'join',
+      peerId: 'peer-b',
+      data: { micOn: false },
+      requestId: 'resume-1',
+      resume: true,
+    });
+    expect(await bReconnected.next()).toEqual({
+      t: 'peers',
+      peers: [
+        { peerId: 'peer-a' },
+        { peerId: 'peer-b', data: { micOn: false } },
+      ],
+    });
+    expect(await bReconnected.next()).toEqual({
+      t: 'joined',
+      peerId: 'peer-b',
+      requestId: 'resume-1',
+    });
+
+    await runInDurableObject(stub, async (_instance, state) => {
+      expect(await state.storage.get('pending-drops')).toBeUndefined();
+      expect(await state.storage.getAlarm()).toBeNull();
+    });
+  });
+
+  it('flags a resume as evicted once the drop-grace window expires', async () => {
+    const roomId = 'drop-grace-evicted';
+    const a = await connect(roomId, 'peer-a');
+    await a.next();
+    a.send({ t: 'join', peerId: 'peer-a' });
+    await a.next();
+
+    const b = await connect(roomId, 'peer-b');
+    await b.next();
+    b.send({ t: 'join', peerId: 'peer-b' });
+    await nextMembers(a, ['peer-a', 'peer-b']);
+    await nextMembers(b, ['peer-a', 'peer-b']);
+
+    b.close();
+    await b.closed;
+    await expirePendingDrops(roomId);
+    expect(await a.next()).toEqual({
+      t: 'peers',
+      peers: [{ peerId: 'peer-a' }],
+    });
+
+    // Reconnecting after eviction re-admits peer-b with evicted: true so it
+    // resets stale local RTCPeerConnections before re-entering the room.
+    const bReconnected = await connect(roomId, 'peer-b', true);
+    expect(await bReconnected.next()).toEqual({
+      t: 'peers',
+      peers: [{ peerId: 'peer-a' }],
+    });
+    bReconnected.send({
+      t: 'join',
+      peerId: 'peer-b',
+      requestId: 'resume-after-evict',
+      resume: true,
+    });
+    expect(await bReconnected.next()).toEqual({
+      t: 'peers',
+      peers: [{ peerId: 'peer-a' }, { peerId: 'peer-b' }],
+    });
+    expect(await bReconnected.next()).toEqual({
+      t: 'joined',
+      peerId: 'peer-b',
+      requestId: 'resume-after-evict',
+      evicted: true,
+    });
+    expect(await a.next()).toEqual({
+      t: 'peers',
+      peers: [{ peerId: 'peer-a' }, { peerId: 'peer-b' }],
+    });
+  });
+
+  it('broadcasts removal before re-admission when join crosses grace expiry before alarm runs', async () => {
+    const roomId = 'drop-grace-cross-deadline';
+    const stub = env.SIGNALING_ROOM.getByName(roomId);
+    const a = await connect(roomId, 'peer-a');
+    await a.next();
+    a.send({ t: 'join', peerId: 'peer-a' });
+    await a.next();
+
+    const b = await connect(roomId, 'peer-b');
+    await b.next();
+    b.send({ t: 'join', peerId: 'peer-b' });
+    await nextMembers(a, ['peer-a', 'peer-b']);
+    await nextMembers(b, ['peer-a', 'peer-b']);
+
+    b.close();
+    await b.closed;
+
+    // Socket upgrades BEFORE grace expires (so connect-time snapshot still includes peer-b).
+    const bReconnected = await connect(roomId, 'peer-b', true);
+    expect(await bReconnected.next()).toEqual({
+      t: 'peers',
+      peers: [{ peerId: 'peer-a' }, { peerId: 'peer-b' }],
+    });
+
+    // Grace expires BEFORE alarm runs, then peer-b's resume join arrives.
+    await runInDurableObject(stub, async (_instance, state) => {
+      const drops =
+        (await state.storage.get<Array<Record<string, unknown>>>(
+          'pending-drops',
+        )) ?? [];
+      await state.storage.put(
+        'pending-drops',
+        drops.map((drop) => ({ ...drop, expiresAt: Date.now() - 1 })),
+      );
+    });
+
+    bReconnected.send({
+      t: 'join',
+      peerId: 'peer-b',
+      requestId: 'resume-crossed',
+      resume: true,
+    });
+    expect(await bReconnected.next()).toEqual({
+      t: 'peers',
+      peers: [{ peerId: 'peer-a' }, { peerId: 'peer-b' }],
+    });
+    expect(await bReconnected.next()).toEqual({
+      t: 'joined',
+      peerId: 'peer-b',
+      requestId: 'resume-crossed',
+      evicted: true,
+    });
+    // Connected peer sees removal first, then re-admission, staying symmetric with evicted: true.
+    expect(await a.next()).toEqual({
+      t: 'peers',
+      peers: [{ peerId: 'peer-a' }],
+    });
+    expect(await a.next()).toEqual({
+      t: 'peers',
+      peers: [{ peerId: 'peer-a' }, { peerId: 'peer-b' }],
+    });
+  });
+
+  it('counts drop-grace slots toward capacity and enforces endpoint takeover', async () => {
+    const roomId = 'drop-grace-capacity';
+    const first = 'member-0:11111111-1111-4111-8111-111111111111';
+    const second = 'member-0:22222222-2222-4222-8222-222222222222';
+    const owner = await connect(roomId, 'member-0');
+    await owner.next();
+    owner.send({ t: 'join', peerId: first });
+    await owner.next();
+
+    const others = Array.from(
+      { length: ROOM_MEMBER_LIMIT - 1 },
+      (_, i) => `member-${i + 1}`,
+    );
+    await joinAll(roomId, others);
+
+    // member-0 drops silently; its slot remains reserved during grace.
+    owner.close();
+    await owner.closed;
+
+    const late = await connect(roomId, 'late');
+    await late.next();
+    late.send({ t: 'join', peerId: 'late', requestId: 'late-1' });
+    expect(await late.next()).toEqual({
+      t: 'error',
+      message: 'room full',
+      requestId: 'late-1',
+    });
+
+    // A fresh join from another endpoint of member-0 takes over the grace slot.
+    const replacement = await connect(roomId, 'member-0');
+    await replacement.next();
+    replacement.send({ t: 'join', peerId: second });
+    expect(memberIds(await replacement.next())).toEqual([second, ...others]);
+
+    // If the replacement also drops silently, the older endpoint cannot resume.
+    replacement.close();
+    await replacement.closed;
+    const stale = await connect(roomId, 'member-0');
+    await stale.next();
+    stale.send({
+      t: 'join',
+      peerId: first,
+      requestId: 'stale-1',
+      resume: true,
+    });
+    expect(await stale.next()).toEqual({
+      t: 'error',
+      message: 'endpoint replaced',
+      requestId: 'stale-1',
+    });
+
+    // Once grace expires, the slot opens up for the waiting newcomer.
+    await expirePendingDrops(roomId);
+    expect(await nextMembers(late, others)).toEqual(others);
+    late.send({ t: 'join', peerId: 'late', requestId: 'late-2' });
+    expect(memberIds(await late.next())).toEqual(['late', ...others]);
+  });
+
+  it('keeps the shared alarm scheduled for departure replay after a drop expires', async () => {
+    const roomId = 'shared-alarm';
+    const stub = env.SIGNALING_ROOM.getByName(roomId);
+    const a = await connect(roomId, 'peer-a');
+    await a.next();
+    a.send({ t: 'join', peerId: 'peer-a' });
+    await a.next();
+    const b = await connect(roomId, 'peer-b');
+    await b.next();
+    b.send({ t: 'join', peerId: 'peer-b' });
+    await nextMembers(a, ['peer-a', 'peer-b']);
+    await nextMembers(b, ['peer-a', 'peer-b']);
+    const c = await connect(roomId, 'peer-c');
+    await c.next();
+    c.send({ t: 'join', peerId: 'peer-c' });
+    await nextMembers(a, ['peer-a', 'peer-b', 'peer-c']);
+    await nextMembers(b, ['peer-a', 'peer-b', 'peer-c']);
+    await nextMembers(c, ['peer-a', 'peer-b', 'peer-c']);
+
+    // peer-c leaves explicitly (30s departure replay), then peer-b drops silently (8s grace).
+    c.send({ t: 'leave' });
+    await a.next();
+    await b.next();
+    const beforeDrop = Date.now();
+    b.close();
+    await b.closed;
+
+    await runInDurableObject(stub, async (_instance, state) => {
+      const alarm = await state.storage.getAlarm();
+      expect(alarm).toBeGreaterThanOrEqual(beforeDrop + DROP_GRACE_MS - 500);
+      expect(alarm).toBeLessThanOrEqual(beforeDrop + DROP_GRACE_MS + 5_000);
+    });
+
+    await expirePendingDrops(roomId);
+    expect(await a.next()).toEqual({
+      t: 'peers',
+      peers: [{ peerId: 'peer-a' }],
+    });
+
+    // Departure replay for peer-c is still active, so the shared alarm stays set.
+    await runInDurableObject(stub, async (_instance, state) => {
+      expect(await state.storage.get('pending-drops')).toBeUndefined();
+      const departures =
+        await state.storage.get<[string, number][]>('recent-departures');
+      expect(departures?.map(([id]) => id)).toEqual(['peer-c']);
+      expect(await state.storage.getAlarm()).toEqual(expect.any(Number));
     });
   });
 

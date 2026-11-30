@@ -183,6 +183,13 @@ describe('createDoRoomSignaling over the real signaling socket', () => {
     const second = FakeWebSocket.instances.at(-1);
     second.open();
 
+    // Queued relays stay held until the server confirms the resume wasn't evicted.
+    expect(second.sent).toEqual([
+      { t: 'join', peerId: 'peer-a', requestId: 'req-1', resume: true },
+    ]);
+
+    second.receive({ t: 'joined', peerId: 'peer-a', requestId: 'req-1' });
+
     expect(second.sent).toEqual([
       { t: 'join', peerId: 'peer-a', requestId: 'req-1', resume: true },
       {
@@ -228,6 +235,7 @@ describe('createDoRoomSignaling over the real signaling socket', () => {
     await vi.advanceTimersByTimeAsync(500);
     const second = FakeWebSocket.instances.at(-1);
     second.open();
+    second.receive({ t: 'joined', peerId: 'peer-a', requestId: 'req-1' });
 
     expect(
       second.sent
@@ -238,6 +246,111 @@ describe('createDoRoomSignaling over the real signaling socket', () => {
       ['peer-b', 'answer'],
       ['peer-b', 'candidate'],
       ['peer-b', 'latest-offer'],
+    ]);
+  });
+
+  it('discards stale queued relays on evicted resume while keeping presence updates', async () => {
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue('req-1');
+    const first = await connected();
+    first.open();
+    const joined = signaling.join('peer-a', { muted: false });
+    first.receive({ t: 'joined', peerId: 'peer-a', requestId: 'req-1' });
+    await joined;
+    first.close();
+
+    const peerB = signaling.createPeerSignaling({ remotePeerId: 'peer-b' });
+    peerB.sendOffer({ type: 'offer', sdp: 'stale-ice-restart-offer' });
+    peerB.sendCandidate({ candidate: 'stale-candidate' });
+    peerB.sendIceRestartRequest({ requestId: 'stale-restart' });
+
+    const snapshots = [];
+    const offers = [];
+    signaling.onPeers((snapshot) => snapshots.push(snapshot));
+    peerB.onOffer((offer) => offers.push(offer));
+
+    await vi.advanceTimersByTimeAsync(500);
+    const second = FakeWebSocket.instances.at(-1);
+    second.open();
+    // Mute toggled while awaiting resume ack; must survive eviction cleanup.
+    signaling.updatePresenceData('peer-a', { muted: true });
+    // Inbound peers + early offer buffered until joined resolves eviction state.
+    second.receive({
+      t: 'peers',
+      peers: [{ peerId: 'peer-b' }],
+      departed: ['peer-c'],
+    });
+    second.receive({
+      t: 'peers',
+      peers: [
+        { peerId: 'peer-b' },
+        { peerId: 'peer-a', data: { muted: false } },
+      ],
+    });
+    second.receive({
+      t: 'relay',
+      from: 'peer-b',
+      channel: 'sdp',
+      data: { kind: 'offer', payload: { type: 'offer', sdp: 'fresh-offer' } },
+    });
+    expect(snapshots).toEqual([]);
+    expect(offers).toEqual([]);
+
+    second.receive({
+      t: 'joined',
+      peerId: 'peer-a',
+      requestId: 'req-1',
+      evicted: true,
+    });
+
+    // No stale relays sent; only join + the queued presence update.
+    expect(second.sent).toEqual([
+      {
+        t: 'join',
+        peerId: 'peer-a',
+        requestId: 'req-1',
+        data: { muted: false },
+        resume: true,
+      },
+      { t: 'presence', data: { muted: true } },
+    ]);
+    // Local pairs reset first (without explicit `departed`, which would fire an
+    // alone('left') hangup while peer-b is present), then current snapshot + offer.
+    expect(snapshots).toEqual([
+      {
+        members: [{ memberId: 'peer-a', data: { muted: false } }],
+      },
+      {
+        members: [
+          { memberId: 'peer-b', data: undefined },
+          { memberId: 'peer-a', data: { muted: false } },
+        ],
+      },
+    ]);
+    expect(offers).toEqual([{ type: 'offer', sdp: 'fresh-offer' }]);
+  });
+
+  it('sends leave when a retransmitted initial join times out while resume hold is active', async () => {
+    vi.spyOn(crypto, 'randomUUID').mockReturnValue('req-1');
+    const first = await connected();
+    first.open();
+    const rejected = expect(signaling.join('peer-a')).rejects.toThrow(
+      'timed out',
+    );
+    // Socket drops and reconnects before initial join ack, activating resume hold.
+    first.close();
+    await vi.advanceTimersByTimeAsync(500);
+    const second = FakeWebSocket.instances.at(-1);
+    second.open();
+    expect(second.sent).toEqual([
+      { t: 'join', peerId: 'peer-a', requestId: 'req-1', resume: true },
+    ]);
+
+    // Join times out while still awaiting the resume ack; leave must still go out.
+    await vi.advanceTimersByTimeAsync(4_500);
+    await rejected;
+    expect(second.sent).toEqual([
+      { t: 'join', peerId: 'peer-a', requestId: 'req-1', resume: true },
+      { t: 'leave' },
     ]);
   });
 

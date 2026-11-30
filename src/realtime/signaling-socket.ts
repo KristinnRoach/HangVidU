@@ -16,6 +16,11 @@ export interface SignalingSocket {
   isOpen(): boolean;
   /** Drops queued sends, optionally only those matching `match`. */
   clearQueue(match?: (message: ClientMessage) => boolean): void;
+  /** Pause flushing `sendQueue` (and queue subsequent `send()` calls) until
+   * `releaseQueue()` is called. Useful while waiting for a resume ack. */
+  holdQueue(): void;
+  /** Resume sending and immediately flush `sendQueue` if the socket is open. */
+  releaseQueue(): void;
   onMessage(handler: (message: ServerMessage) => void): () => void;
   onOpen(handler: () => void): () => void;
   /** The server handed this socket's role to a newer connection. The socket
@@ -46,8 +51,14 @@ export function createSignalingSocket(
   let ws: WebSocket | null = null;
   let closed = false;
   let waitingForOnline = false;
+  let queueHeld = false;
   let backoff = 500;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+
+  function flushQueue(): void {
+    if (!ws || ws.readyState !== WebSocket.OPEN || queueHeld) return;
+    for (const message of sendQueue.splice(0)) ws.send(JSON.stringify(message));
+  }
 
   async function connect(): Promise<void> {
     if (closed) return;
@@ -75,9 +86,9 @@ export function createSignalingSocket(
 
     socket.addEventListener('open', () => {
       backoff = 500;
+      queueHeld = false;
       openHandlers.forEach((h) => h());
-      for (const message of sendQueue.splice(0))
-        socket.send(JSON.stringify(message));
+      flushQueue();
     });
     socket.addEventListener('message', (event) => {
       let message: ServerMessage;
@@ -89,7 +100,10 @@ export function createSignalingSocket(
       messageHandlers.forEach((h) => h(message));
     });
     socket.addEventListener('close', (event) => {
-      if (ws === socket) ws = null;
+      if (ws === socket) {
+        ws = null;
+        queueHeld = false;
+      }
       if (event.code === REPLACED_CLOSE_CODE) {
         replacedHandlers.forEach((h) => h());
         close();
@@ -132,6 +146,7 @@ export function createSignalingSocket(
   function close(): void {
     if (closed) return;
     closed = true;
+    queueHeld = false;
     unsubscribeWake();
     if (reconnectTimer) clearTimeout(reconnectTimer);
     sendQueue.length = 0;
@@ -146,7 +161,7 @@ export function createSignalingSocket(
 
   return {
     send(message) {
-      if (ws && ws.readyState === WebSocket.OPEN)
+      if (ws && ws.readyState === WebSocket.OPEN && !queueHeld)
         ws.send(JSON.stringify(message));
       else sendQueue.push(message);
     },
@@ -154,6 +169,14 @@ export function createSignalingSocket(
     clearQueue(match = () => true) {
       const kept = sendQueue.filter((message) => !match(message));
       sendQueue.splice(0, sendQueue.length, ...kept);
+    },
+    holdQueue() {
+      queueHeld = true;
+    },
+    releaseQueue() {
+      if (!queueHeld) return;
+      queueHeld = false;
+      flushQueue();
     },
     onMessage(handler) {
       messageHandlers.add(handler);

@@ -81,6 +81,11 @@ export function createDoRoomSignaling({
   // The server can't tell a lost join from an admitted one whose ack was
   // lost, so every retransmission is a resume.
   let joinSent = false;
+  // While waiting for the server's `joined` ack after a reconnect `resume`,
+  // buffer inbound `peers`/`relay` frames and hold outbound queued relays so an
+  // evicted resume can discard stale relays and reset local pairs cleanly.
+  let awaitingResumeAck = false;
+  const pendingResumeMessages: ServerMessage[] = [];
   let pendingJoin:
     | {
         resolve: () => void;
@@ -89,11 +94,18 @@ export function createDoRoomSignaling({
       }
     | undefined;
 
+  function resetResumeState(clearQueued = false) {
+    awaitingResumeAck = false;
+    pendingResumeMessages.length = 0;
+    if (clearQueued) socket.clearQueue();
+    socket.releaseQueue();
+  }
+
   function rejectJoin(error: Error) {
     const pending = pendingJoin;
     pendingJoin = undefined;
     registration = null;
-    socket.clearQueue();
+    resetResumeState(true);
     if (pending) {
       clearTimeout(pending.timer);
       pending.reject(error);
@@ -107,47 +119,141 @@ export function createDoRoomSignaling({
     ...current,
   });
 
+  function emitPeersSnapshot(
+    peers: ServerMessage & { t: 'peers' },
+    extraDeparted?: string[],
+  ): void {
+    // Wire `{ peerId, data }` → port `{ memberId, data }`.
+    const members: P2PRoomPresenceMember[] = peers.peers.map((p) => ({
+      memberId: p.peerId,
+      data: p.data,
+    }));
+    const present = new Set(members.map((member) => member.memberId));
+    const departedIds = [
+      ...new Set([...(extraDeparted ?? []), ...(peers.departed ?? [])]),
+    ].filter((memberId) => !present.has(memberId));
+    // The DO tags explicit `{t:'leave'}` departures on the same snapshot
+    // where the peer drops out of `members`; anything absent without a
+    // `departed` entry defaults to `dropped` in 0.4.0. This is what lets the
+    // call controller tell an intentional hangup from a silent drop.
+    const departed = departedIds.length
+      ? departedIds.map((memberId) => ({
+          memberId,
+          reason: 'left' as const,
+        }))
+      : undefined;
+    const snapshot: P2PRoomPresenceSnapshot = departed
+      ? { members, departed }
+      : { members };
+    peersHandlers.forEach((h) => h(snapshot));
+  }
+
+  function deliverRelay(message: Extract<ServerMessage, { t: 'relay' }>): void {
+    for (const sub of relaySubs) {
+      if (sub.from === message.from && sub.channel === message.channel) {
+        sub.handler(message.data);
+      }
+    }
+  }
+
+  function handleResumeAck(evicted: boolean): void {
+    const buffered = pendingResumeMessages.splice(0);
+    awaitingResumeAck = false;
+
+    if (!evicted) {
+      socket.releaseQueue();
+      for (const queued of buffered) {
+        if (queued.t === 'peers') emitPeersSnapshot(queued);
+        else if (queued.t === 'relay') deliverRelay(queued);
+      }
+      return;
+    }
+
+    // Evicted while offline: peers already tore down their connections to us.
+    // Drop queued relays from stale RTCPeerConnections (keeping any queued
+    // presence updates), reset local pairs, then re-enter the current snapshot.
+    socket.clearQueue((queued) => queued.t === 'relay');
+    socket.releaseQueue();
+
+    const peersMessages = buffered.filter(
+      (msg): msg is Extract<ServerMessage, { t: 'peers' }> => msg.t === 'peers',
+    );
+    const relayMessages = buffered.filter(
+      (msg): msg is Extract<ServerMessage, { t: 'relay' }> => msg.t === 'relay',
+    );
+    const departedIds = [
+      ...new Set(peersMessages.flatMap((msg) => msg.departed ?? [])),
+    ];
+    const latestPeers = peersMessages.at(-1);
+    const selfPeerId = registration?.peerId;
+
+    if (!latestPeers) {
+      if (selfPeerId) {
+        emitPeersSnapshot({
+          t: 'peers',
+          peers: [
+            {
+              peerId: selfPeerId,
+              ...(registration?.data !== undefined
+                ? { data: registration.data }
+                : {}),
+            },
+          ],
+        });
+      }
+    } else if (
+      selfPeerId &&
+      latestPeers.peers.some((member) => member.peerId !== selfPeerId)
+    ) {
+      const selfMember = latestPeers.peers.find(
+        (member) => member.peerId === selfPeerId,
+      );
+      // Omit `departed` on this synthetic reset: if every prior peer left
+      // while a new member joined, tagging them `left` here would fire an
+      // explicit `alone('left')` hangup before `latestPeers` delivers the newcomer.
+      emitPeersSnapshot({ t: 'peers', peers: selfMember ? [selfMember] : [] });
+      emitPeersSnapshot(latestPeers);
+    } else {
+      emitPeersSnapshot(latestPeers, departedIds);
+    }
+
+    for (const relay of relayMessages) deliverRelay(relay);
+  }
+
   socket.onMessage((message: ServerMessage) => {
     switch (message.t) {
       case 'joined':
         if (
           registration &&
           message.peerId === registration.peerId &&
-          message.requestId === registration.requestId &&
-          pendingJoin
+          message.requestId === registration.requestId
         ) {
-          const pending = pendingJoin;
-          pendingJoin = undefined;
-          clearTimeout(pending.timer);
-          pending.resolve();
-        }
-        return;
-      case 'peers': {
-        // Wire `{ peerId, data }` → port `{ memberId, data }`.
-        const members: P2PRoomPresenceMember[] = message.peers.map((p) => ({
-          memberId: p.peerId,
-          data: p.data,
-        }));
-        // The DO tags explicit `{t:'leave'}` departures on the same snapshot
-        // where the peer drops out of `members`; anything absent without a
-        // `departed` entry defaults to `dropped` in 0.4.0. This is what lets the
-        // call controller tell an intentional hangup from a silent drop.
-        const departed = message.departed?.map((memberId) => ({
-          memberId,
-          reason: 'left' as const,
-        }));
-        const snapshot: P2PRoomPresenceSnapshot = departed
-          ? { members, departed }
-          : { members };
-        peersHandlers.forEach((h) => h(snapshot));
-        return;
-      }
-      case 'relay':
-        for (const sub of relaySubs) {
-          if (sub.from === message.from && sub.channel === message.channel) {
-            sub.handler(message.data);
+          if (pendingJoin) {
+            const pending = pendingJoin;
+            pendingJoin = undefined;
+            clearTimeout(pending.timer);
+            if (awaitingResumeAck) {
+              handleResumeAck(message.evicted === true);
+            }
+            pending.resolve();
+          } else if (awaitingResumeAck) {
+            handleResumeAck(message.evicted === true);
           }
         }
+        return;
+      case 'peers':
+        if (awaitingResumeAck) {
+          pendingResumeMessages.push(message);
+          return;
+        }
+        emitPeersSnapshot(message);
+        return;
+      case 'relay':
+        if (awaitingResumeAck) {
+          pendingResumeMessages.push(message);
+          return;
+        }
+        deliverRelay(message);
         return;
       case 'error':
         if (registration && message.requestId === registration.requestId) {
@@ -171,11 +277,17 @@ export function createDoRoomSignaling({
   // newer endpoint of this account.
   socket.onOpen(() => {
     if (!registration) return;
+    const resuming = joinSent;
     socket.send({
       ...joinMessage(registration),
-      ...(joinSent ? { resume: true } : {}),
+      ...(resuming ? { resume: true } : {}),
     });
     joinSent = true;
+    if (resuming) {
+      awaitingResumeAck = true;
+      pendingResumeMessages.length = 0;
+      socket.holdQueue();
+    }
   });
 
   // The empty room drops this room's peers; the owner ends the call even when
@@ -201,6 +313,12 @@ export function createDoRoomSignaling({
     return () => relaySubs.delete(sub);
   }
 
+  function withdrawJoin(error: Error) {
+    if (awaitingResumeAck) resetResumeState(true);
+    socket.send({ t: 'leave' });
+    rejectJoin(error);
+  }
+
   return {
     join(peerId, data) {
       if (pendingJoin) return Promise.reject(new Error('join already pending'));
@@ -216,8 +334,7 @@ export function createDoRoomSignaling({
           resolve,
           reject,
           timer: setTimeout(() => {
-            socket.send({ t: 'leave' });
-            rejectJoin(new Error('signaling join timed out'));
+            withdrawJoin(new Error('signaling join timed out'));
           }, 5_000),
         };
       });
@@ -235,8 +352,7 @@ export function createDoRoomSignaling({
     // regardless of peerId, so the arg is unused. Always reset local join state
     // so a later reconnect doesn't re-assert presence we've already left.
     leave() {
-      socket.send({ t: 'leave' });
-      rejectJoin(new Error('signaling join cancelled'));
+      withdrawJoin(new Error('signaling join cancelled'));
     },
 
     // Update our own presence data mid-session (e.g. mute toggle). The worker
@@ -311,6 +427,7 @@ export function createDoRoomSignaling({
     },
 
     cleanupSignaling() {
+      if (awaitingResumeAck) resetResumeState(true);
       if (registration) socket.send({ t: 'leave' });
       rejectJoin(new Error('signaling closed'));
       relaySubs.clear();

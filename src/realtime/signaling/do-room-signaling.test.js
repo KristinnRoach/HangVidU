@@ -30,6 +30,8 @@ vi.mock('../signaling-socket', () => ({
       send: (m) => socket.sent.push(m),
       isOpen: () => socket.isOpen,
       clearQueue() {},
+      holdQueue() {},
+      releaseQueue() {},
       onMessage: (h) => {
         messageHandlers.add(h);
         return () => messageHandlers.delete(h);
@@ -440,6 +442,32 @@ describe('createDoRoomSignaling', () => {
     socket.sent.length = 0;
     socket.open();
     expect(socket.sent).toEqual([]);
+  });
+
+  it('emits merged departures without a redundant reset when evicted into an empty room', async () => {
+    const signaling = createDoRoomSignaling({ roomId: 'room-1' });
+    const snapshots = [];
+    signaling.onPeers((snapshot) => snapshots.push(snapshot));
+    const joined = signaling.join('peer-a');
+    socket.emit({ t: 'joined', peerId: 'peer-a', requestId: 'join-request' });
+    await joined;
+
+    socket.open();
+    socket.emit({ t: 'peers', peers: [], departed: ['peer-b'] });
+    socket.emit({ t: 'peers', peers: [{ peerId: 'peer-a' }] });
+    socket.emit({
+      t: 'joined',
+      peerId: 'peer-a',
+      requestId: 'join-request',
+      evicted: true,
+    });
+
+    expect(snapshots).toEqual([
+      {
+        members: [{ memberId: 'peer-a', data: undefined }],
+        departed: [{ memberId: 'peer-b', reason: 'left' }],
+      },
+    ]);
   });
 
   it('closes the socket on cleanup', async () => {
