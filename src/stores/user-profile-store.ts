@@ -437,14 +437,19 @@ async function ensureHandle(
   if (!user?.uid) return { handle: null, assigned: false };
   if (existingUsername) return { handle: existingUsername, assigned: false };
 
-  // Password accounts already have a signup username in their auth seed; seed
-  // it directly into D1 instead of generating one from displayName.
   // Claims PUT with the current session's token, so stop once the login
   // changes; otherwise a retry would write this user's handle onto the next.
+  // Password accounts prefer their signup username. Signup only checks the
+  // Firebase synthetic-email namespace, so D1 may already hold it for another
+  // account; on 409 fall back to a generated handle.
   if (user.username) {
     if (!isCurrent()) return { handle: null, assigned: false };
-    const saved = await claimUsername(user, user.username);
-    return { handle: saved?.username ?? user.username, assigned: true };
+    try {
+      const saved = await claimUsername(user, user.username);
+      return { handle: saved?.username ?? user.username, assigned: true };
+    } catch (error) {
+      if ((error as { status?: number })?.status !== 409) throw error;
+    }
   }
 
   for (let attempt = 0; attempt < 5; attempt++) {

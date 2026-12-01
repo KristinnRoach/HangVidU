@@ -352,6 +352,44 @@ describe('user-profile-store', () => {
     });
   });
 
+  it('falls back to a generated handle when a password signup username is taken in D1', async () => {
+    mocks.authState.user = { uid: 'pw-new', email: null };
+    mocks.providerSeed = {
+      uid: 'pw-new',
+      displayName: 'Alice Smith',
+      username: 'alice',
+      email: null,
+      photoURL: null,
+    };
+    mocks.workerRequest
+      .mockResolvedValueOnce({
+        profile: { displayName: null, photoURL: null, username: null },
+      })
+      .mockRejectedValueOnce(
+        Object.assign(new Error('handle_taken'), { status: 409 }),
+      )
+      .mockResolvedValueOnce({ profile: { username: 'alice_smith' } })
+      .mockResolvedValueOnce({
+        profile: {
+          displayName: 'Alice Smith',
+          photoURL: null,
+          username: 'alice_smith',
+        },
+      });
+
+    const { getLoggedInUserProfile, hasLoggedInUserProfileLoadFailed } =
+      await import('./user-profile-store.js');
+    await flushAsync();
+
+    expect(mocks.workerRequest).toHaveBeenCalledWith(
+      'PUT',
+      '/users/me/profile',
+      { username: 'alice_smith' },
+    );
+    expect(hasLoggedInUserProfileLoadFailed()).toBe(false);
+    expect(getLoggedInUserProfile()?.username).toBe('alice_smith');
+  });
+
   it('updates own profile and discoverable state, ignoring stale responses after logout', async () => {
     mocks.workerRequest.mockResolvedValueOnce({
       profile: {
