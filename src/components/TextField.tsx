@@ -1,5 +1,5 @@
 import { TextField as KTextField } from '@kobalte/core/text-field';
-import { splitProps, type JSX } from 'solid-js';
+import { Show, splitProps, type JSX } from 'solid-js';
 
 type InputAttributes = Pick<
   JSX.InputHTMLAttributes<HTMLInputElement>,
@@ -8,6 +8,7 @@ type InputAttributes = Pick<
   | 'placeholder'
   | 'autocomplete'
   | 'autocapitalize'
+  | 'maxLength'
   | 'onFocus'
   | 'onKeyDown'
 >;
@@ -22,6 +23,8 @@ type TextFieldProps = InputAttributes & {
   hideLabel?: boolean;
   value: string;
   onChange: (value: string) => void;
+  /** Helper text associated with the input via aria-describedby. */
+  description?: string;
   /** Shown below the input and marks it invalid when set. */
   error?: string;
 };
@@ -32,6 +35,7 @@ export default function TextField(props: TextFieldProps) {
     'hideLabel',
     'value',
     'onChange',
+    'description',
     'error',
     'class',
     'disabled',
@@ -56,8 +60,13 @@ export default function TextField(props: TextFieldProps) {
       </KTextField.Label>
       <KTextField.Input
         {...input}
-        class='min-w-0 w-full rounded-md border border-border-primary bg-transparent px-2.5 py-1.5 text-sm text-inherit focus-visible:border-primary focus-visible:outline-none data-invalid:border-danger'
+        class='min-w-0 w-full rounded-md border border-border-primary bg-transparent px-2.5 py-1.5 text-sm text-inherit focus-visible:border-primary focus-visible:outline-none read-only:text-text-secondary data-invalid:border-danger'
       />
+      <Show when={local.description}>
+        <KTextField.Description class='text-xs text-text-tertiary'>
+          {local.description}
+        </KTextField.Description>
+      </Show>
       <KTextField.ErrorMessage role='alert' class='text-sm text-danger'>
         {local.error}
       </KTextField.ErrorMessage>
