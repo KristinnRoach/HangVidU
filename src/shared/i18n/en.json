@@ -6,7 +6,7 @@
   "settings.profile": "Profile",
   "settings.display_name": "Display name",
   "settings.username": "Username",
-  "settings.username_readonly_hint": "Used for sign-in and cannot be changed.",
+  "settings.username_readonly_hint": "Can't be changed for accounts that sign in with a username and password.",
   "settings.discoverable": "Allow others to find me by username or email",
   "settings.profile_saved": "Profile saved.",
   "settings.discoverable_saved": "Discovery setting saved.",

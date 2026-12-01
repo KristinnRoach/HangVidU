@@ -6,7 +6,7 @@
   "settings.profile": "Prófíll",
   "settings.display_name": "Birtingarnafn",
   "settings.username": "Notandanafn",
-  "settings.username_readonly_hint": "Notað við innskráningu og ekki hægt að breyta.",
+  "settings.username_readonly_hint": "Ekki hægt að breyta fyrir reikninga sem skrá sig inn með notandanafni og lykilorði.",
   "settings.discoverable": "Leyfa öðrum að finna mig eftir notandanafni eða netfangi",
   "settings.profile_saved": "Prófíll vistaður.",
   "settings.discoverable_saved": "Leitarstilling vistuð.",
