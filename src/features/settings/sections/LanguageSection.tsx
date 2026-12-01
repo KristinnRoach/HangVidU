@@ -1,0 +1,38 @@
+import { For } from 'solid-js';
+
+import { useI18n, type Locale } from '@shared/i18n';
+
+import { SettingsSection } from '../SettingsSection';
+
+// Language names stay in their own language so a user can find theirs
+// regardless of the current locale.
+const LANGUAGES: { locale: Locale; name: string }[] = [
+  { locale: 'en', name: 'English' },
+  { locale: 'is', name: 'Íslenska' },
+];
+
+export function LanguageSection() {
+  const { t, locale, setLocale } = useI18n();
+
+  return (
+    <SettingsSection as='fieldset' title={t('settings.language')}>
+      <div class='flex flex-col gap-2'>
+        <For each={LANGUAGES}>
+          {(language) => (
+            <label class='flex items-center gap-3 text-sm text-text-primary'>
+              <input
+                type='radio'
+                name='settings-language'
+                value={language.locale}
+                class='size-4 shrink-0 cursor-pointer accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
+                checked={locale() === language.locale}
+                onChange={() => setLocale(language.locale)}
+              />
+              <span lang={language.locale}>{language.name}</span>
+            </label>
+          )}
+        </For>
+      </div>
+    </SettingsSection>
+  );
+}

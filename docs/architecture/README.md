@@ -8,7 +8,7 @@ conventions and the [roadmap](../ROADMAP.md) for planned changes.
 | Location                                  | Responsibility                                                                       |
 | ----------------------------------------- | ------------------------------------------------------------------------------------ |
 | `src/main.tsx`, `src/App.tsx`, `src/app/` | Startup, providers, navigation, and screens that compose features                    |
-| `src/features/`                           | Calls, contacts, conversations, presence, notifications, and their UI                |
+| `src/features/`                           | Calls, contacts, conversations, presence, notifications, settings, and their UI      |
 | `src/stores/`                             | Reactive application state and actions over persistence/realtime                     |
 | `src/storage/`                            | Durable data access and validation                                                   |
 | `src/realtime/`                           | Signaling, conversation channels, and user mailbox connections                       |

@@ -1,0 +1,215 @@
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@solidjs/testing-library';
+import { createSignal } from 'solid-js';
+import {
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vite-plus/test';
+
+import { setLocale } from '@shared/i18n';
+import type {
+  LoggedInUserProfile,
+  OwnProfilePatch,
+} from '@stores/user-profile-store';
+
+const [profile, setProfile] = createSignal<LoggedInUserProfile | null>(null);
+const mocks = vi.hoisted(() => ({
+  updateOwnProfile: vi.fn(),
+  setDiscoverable: vi.fn(),
+}));
+
+vi.mock('@auth', () => ({
+  validateUsername: (value: string) => {
+    const trimmed = value.trim().toLowerCase();
+    if (!trimmed) return 'username_required';
+    return /^[a-z0-9_]{3,20}$/.test(trimmed) ? null : 'username_invalid';
+  },
+}));
+
+vi.mock('@stores/user-profile-store', () => ({
+  getLoggedInUserProfile: () => profile(),
+  updateOwnProfile: (patch: OwnProfilePatch) => mocks.updateOwnProfile(patch),
+  setDiscoverable: (value: boolean) => mocks.setDiscoverable(value),
+}));
+
+import { ProfileSection } from './ProfileSection';
+
+function seedProfile(overrides: Partial<LoggedInUserProfile> = {}) {
+  setProfile({
+    uid: 'user-1',
+    displayName: 'Alice',
+    photoURL: null,
+    username: 'alice_1',
+    email: 'alice@example.com',
+    discoverable: true,
+    usernameEditable: true,
+    ...overrides,
+  });
+}
+
+describe('ProfileSection', () => {
+  beforeEach(() => {
+    setLocale('en');
+    vi.clearAllMocks();
+    setProfile(null);
+  });
+  afterEach(cleanup);
+
+  it('saves valid display name and username changes and shows status feedback', async () => {
+    seedProfile();
+    mocks.updateOwnProfile.mockImplementation(
+      async (patch: OwnProfilePatch) => {
+        const next: LoggedInUserProfile = {
+          ...profile()!,
+          ...(patch.displayName !== undefined
+            ? { displayName: patch.displayName }
+            : {}),
+          ...(patch.username !== undefined ? { username: patch.username } : {}),
+        };
+        setProfile(next);
+        return next;
+      },
+    );
+
+    render(() => <ProfileSection />);
+
+    const saveButton = screen.getByRole('button', { name: 'Save' });
+    expect(saveButton).toHaveProperty('disabled', true);
+
+    fireEvent.input(screen.getByLabelText('Display name'), {
+      target: { value: 'Alice Smith' },
+    });
+    fireEvent.input(screen.getByLabelText('Username'), {
+      target: { value: 'Alice_Smith' },
+    });
+
+    expect(saveButton).toHaveProperty('disabled', false);
+    fireEvent.click(saveButton);
+
+    await waitFor(() =>
+      expect(mocks.updateOwnProfile).toHaveBeenCalledWith({
+        displayName: 'Alice Smith',
+        username: 'alice_smith',
+      }),
+    );
+    expect(await screen.findByRole('status')).toHaveProperty(
+      'textContent',
+      'Profile saved.',
+    );
+    expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe(
+      'alice_smith',
+    );
+    expect(saveButton).toHaveProperty('disabled', true);
+  });
+
+  it('validates empty display name and invalid username before calling the store', async () => {
+    seedProfile();
+    render(() => <ProfileSection />);
+
+    fireEvent.input(screen.getByLabelText('Display name'), {
+      target: { value: '   ' },
+    });
+    fireEvent.input(screen.getByLabelText('Username'), {
+      target: { value: 'no spaces!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(await screen.findByText('Enter a display name.')).toBeTruthy();
+    expect(
+      screen.getByText(
+        'Username must be 3-20 characters using a-z, 0-9, or underscore.',
+      ),
+    ).toBeTruthy();
+    expect(mocks.updateOwnProfile).not.toHaveBeenCalled();
+  });
+
+  it('surfaces a 409 username collision inline', async () => {
+    seedProfile();
+    mocks.updateOwnProfile.mockRejectedValue(
+      Object.assign(new Error('conflict'), { status: 409 }),
+    );
+    render(() => <ProfileSection />);
+
+    fireEvent.input(screen.getByLabelText('Username'), {
+      target: { value: 'taken_name' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    expect(
+      await screen.findByText('That username is already taken.'),
+    ).toBeTruthy();
+  });
+
+  it('keeps username read-only with an explanation for password accounts', async () => {
+    seedProfile({ usernameEditable: false, email: null });
+    mocks.updateOwnProfile.mockImplementation(
+      async (patch: OwnProfilePatch) => {
+        const next = { ...profile()!, ...patch };
+        setProfile(next);
+        return next;
+      },
+    );
+    render(() => <ProfileSection />);
+
+    const usernameInput = screen.getByLabelText('Username') as HTMLInputElement;
+    expect(usernameInput.readOnly).toBe(true);
+    expect(
+      screen.getByText('Used for sign-in and cannot be changed.'),
+    ).toBeTruthy();
+
+    fireEvent.input(screen.getByLabelText('Display name'), {
+      target: { value: 'Alice PW' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+
+    await waitFor(() =>
+      expect(mocks.updateOwnProfile).toHaveBeenCalledWith({
+        displayName: 'Alice PW',
+      }),
+    );
+  });
+
+  it('saves discoverable immediately on toggle and reverts if saving fails', async () => {
+    seedProfile({ discoverable: true });
+    mocks.setDiscoverable.mockImplementationOnce(async (next: boolean) => {
+      setProfile({ ...profile()!, discoverable: next });
+      return next;
+    });
+
+    render(() => <ProfileSection />);
+    const checkbox = screen.getByRole('checkbox', {
+      name: 'Allow others to find me by username or email',
+    }) as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+
+    fireEvent.click(checkbox);
+    await waitFor(() =>
+      expect(mocks.setDiscoverable).toHaveBeenCalledWith(false),
+    );
+    expect(checkbox.checked).toBe(false);
+    expect(await screen.findByRole('status')).toHaveProperty(
+      'textContent',
+      'Discovery setting saved.',
+    );
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.setDiscoverable.mockRejectedValueOnce(new Error('network down'));
+    fireEvent.click(checkbox);
+
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      "Couldn't save changes. Try again.",
+    );
+    expect(checkbox.checked).toBe(false);
+    errorSpy.mockRestore();
+  });
+});

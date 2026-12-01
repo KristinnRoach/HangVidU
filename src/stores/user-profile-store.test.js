@@ -120,10 +120,13 @@ describe('user-profile-store', () => {
   });
 
   it('uses an existing D1 profile instead of provider profile fields', async () => {
-    mocks.getUserProfile.mockResolvedValue({
-      displayName: 'Crystal Quicksand',
-      photoURL: null,
-      username: 'crystal_quicksand',
+    mocks.workerRequest.mockResolvedValue({
+      profile: {
+        displayName: 'Crystal Quicksand',
+        photoURL: null,
+        username: 'crystal_quicksand',
+        discoverable: false,
+      },
     });
 
     const { getLoggedInUserProfile } = await import('./user-profile-store.js');
@@ -148,26 +151,31 @@ describe('user-profile-store', () => {
       photoURL: null,
       username: 'crystal_quicksand',
       email: 'crystalquicksand@gmail.com',
-      discoverable: undefined,
+      discoverable: false,
+      usernameEditable: true,
     });
   });
 
   it('seeds provider profile fields only when D1 has no profile data', async () => {
-    mocks.getUserProfile
+    mocks.workerRequest
       .mockResolvedValueOnce({
-        displayName: null,
-        photoURL: null,
-        username: null,
+        profile: {
+          displayName: null,
+          photoURL: null,
+          username: null,
+          discoverable: true,
+        },
       })
       .mockResolvedValueOnce({
-        displayName: null,
-        photoURL: null,
-        username: null,
+        profile: { username: 'crystal_quicksand' },
       })
       .mockResolvedValueOnce({
-        displayName: 'Kristinn Roach',
-        photoURL: 'https://example.test/google-photo.jpg',
-        username: 'crystal_quicksand',
+        profile: {
+          displayName: 'Kristinn Roach',
+          photoURL: 'https://example.test/google-photo.jpg',
+          username: 'crystal_quicksand',
+          discoverable: true,
+        },
       });
 
     const { getLoggedInUserProfile } = await import('./user-profile-store.js');
@@ -186,7 +194,7 @@ describe('user-profile-store', () => {
 
   it('aborts hydration without writing fallback defaults when profile read fails', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    mocks.getUserProfile.mockRejectedValue(new Error('signal timed out'));
+    mocks.workerRequest.mockRejectedValue(new Error('signal timed out'));
 
     const { getLoggedInUserProfile } = await import('./user-profile-store.js');
 
@@ -195,7 +203,11 @@ describe('user-profile-store', () => {
     await flushAsync();
 
     expect(mocks.saveUserProfile).not.toHaveBeenCalled();
-    expect(mocks.workerRequest).not.toHaveBeenCalled();
+    expect(mocks.workerRequest).toHaveBeenCalledTimes(1);
+    expect(mocks.workerRequest).toHaveBeenCalledWith(
+      'GET',
+      '/users/me/profile',
+    );
     expect(mocks.register).not.toHaveBeenCalled();
     expect(getLoggedInUserProfile()).toBeNull();
     await flushAsync();
@@ -207,24 +219,25 @@ describe('user-profile-store', () => {
       displayName: 'Crystal Quicksand',
       photoURL: 'https://example.test/photo.jpg',
       username: 'crystal_quicksand',
+      discoverable: true,
     };
     let resolveProfile;
-    mocks.getUserProfile
+    mocks.workerRequest
       .mockReturnValueOnce(
         new Promise((resolve) => {
           resolveProfile = resolve;
         }),
       )
-      .mockResolvedValue(existingProfile);
+      .mockResolvedValue({ profile: existingProfile });
 
     const { getLoggedInUserProfile } = await import('./user-profile-store.js');
 
     // Module setup + two UI reads while in flight should issue only one read.
     getLoggedInUserProfile();
     getLoggedInUserProfile();
-    expect(mocks.getUserProfile).toHaveBeenCalledTimes(1);
+    expect(mocks.workerRequest).toHaveBeenCalledTimes(1);
 
-    resolveProfile(existingProfile);
+    resolveProfile({ profile: existingProfile });
     await vi.waitFor(() => {
       expect(getLoggedInUserProfile()?.username).toBe('crystal_quicksand');
     });
@@ -238,43 +251,145 @@ describe('user-profile-store', () => {
       displayName: 'Crystal Quicksand',
       photoURL: 'https://example.test/photo.jpg',
       username: 'crystal_quicksand',
+      discoverable: true,
     };
-    mocks.getUserProfile
+    mocks.workerRequest
       .mockRejectedValueOnce(new Error('signal timed out'))
-      .mockResolvedValue(existingProfile);
+      .mockResolvedValue({ profile: existingProfile });
 
     try {
       const { getLoggedInUserProfile } =
         await import('./user-profile-store.js');
 
       await vi.waitFor(() => {
-        expect(mocks.getUserProfile).toHaveBeenCalledTimes(1);
+        expect(mocks.workerRequest).toHaveBeenCalledTimes(1);
       });
       await flushAsync();
       expect(mocks.wakeCallbacks.size).toBe(1);
-      // Reading the profile starts a load itself, so don't read it until the
-      // wake has been shown to start the retry.
-      expect(mocks.getUserProfile).toHaveBeenCalledTimes(1);
+      expect(mocks.workerRequest).toHaveBeenCalledTimes(1);
 
       for (const cb of mocks.wakeCallbacks) cb();
       await vi.waitFor(() => {
-        expect(mocks.getUserProfile).toHaveBeenCalledTimes(2);
+        expect(mocks.workerRequest).toHaveBeenCalledTimes(2);
       });
-      // The wake's load is in flight, so reads below share it.
       await vi.waitFor(() => {
         expect(getLoggedInUserProfile()?.username).toBe('crystal_quicksand');
       });
 
-      const callsAfterRecovery = mocks.getUserProfile.mock.calls.length;
+      const callsAfterRecovery = mocks.workerRequest.mock.calls.length;
       // Later wakes are no-ops once the profile is loaded.
       for (const cb of mocks.wakeCallbacks) cb();
       await flushAsync();
-      expect(mocks.getUserProfile).toHaveBeenCalledTimes(callsAfterRecovery);
+      expect(mocks.workerRequest).toHaveBeenCalledTimes(callsAfterRecovery);
 
       mocks.authHandlers.get('evt:auth:session:logged-out')?.();
       expect(mocks.wakeCallbacks.size).toBe(0);
     } finally {
       errorSpy.mockRestore();
     }
+  });
+
+  it('marks username read-only for password accounts and rejects username updates', async () => {
+    mocks.authState.user = { uid: 'pw-1', email: null };
+    mocks.providerSeed = {
+      uid: 'pw-1',
+      displayName: 'Alice',
+      username: 'alice_pw',
+      email: null,
+      photoURL: null,
+    };
+    mocks.workerRequest.mockResolvedValue({
+      profile: {
+        displayName: 'Alice',
+        photoURL: null,
+        username: 'alice_pw',
+        discoverable: true,
+      },
+    });
+
+    const { getLoggedInUserProfile, updateOwnProfile } =
+      await import('./user-profile-store.js');
+    getLoggedInUserProfile();
+    await flushAsync();
+
+    expect(getLoggedInUserProfile()?.usernameEditable).toBe(false);
+    await expect(updateOwnProfile({ username: 'other_name' })).rejects.toThrow(
+      'username_not_editable',
+    );
+  });
+
+  it('updates own profile and discoverable state, ignoring stale responses after logout', async () => {
+    mocks.workerRequest.mockResolvedValueOnce({
+      profile: {
+        displayName: 'Kristinn',
+        photoURL: null,
+        username: 'kristinn',
+        discoverable: true,
+      },
+    });
+    mocks.workerRequest.mockResolvedValueOnce({
+      profile: {
+        displayName: 'Kristinn',
+        photoURL: null,
+        username: 'kristinn',
+        discoverable: true,
+      },
+    });
+
+    const { getLoggedInUserProfile, updateOwnProfile, setDiscoverable } =
+      await import('./user-profile-store.js');
+    getLoggedInUserProfile();
+    await flushAsync();
+
+    mocks.workerRequest.mockResolvedValueOnce({
+      profile: {
+        displayName: 'Kristinn R',
+        photoURL: null,
+        username: 'kristinn_r',
+        discoverable: true,
+      },
+    });
+    await updateOwnProfile({
+      displayName: '  Kristinn R  ',
+      username: ' Kristinn_R ',
+    });
+    expect(mocks.workerRequest).toHaveBeenLastCalledWith(
+      'PUT',
+      '/users/me/profile',
+      { displayName: 'Kristinn R', username: 'kristinn_r' },
+    );
+    expect(getLoggedInUserProfile()).toMatchObject({
+      displayName: 'Kristinn R',
+      username: 'kristinn_r',
+    });
+
+    mocks.workerRequest.mockResolvedValueOnce({ ok: true });
+    await setDiscoverable(false);
+    expect(mocks.workerRequest).toHaveBeenLastCalledWith(
+      'PUT',
+      '/users/me/discoverable',
+      { discoverable: false },
+    );
+    expect(getLoggedInUserProfile()?.discoverable).toBe(false);
+
+    let resolveLateWrite;
+    mocks.workerRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLateWrite = resolve;
+        }),
+    );
+    const pending = updateOwnProfile({ displayName: 'Late Write' });
+    mocks.authState.user = { uid: 'user-2', email: 'other@example.com' };
+    resolveLateWrite({
+      profile: {
+        displayName: 'Late Write',
+        photoURL: null,
+        username: 'kristinn_r',
+        discoverable: false,
+      },
+    });
+    await expect(pending).resolves.toBeNull();
+    expect(getLoggedInUserProfile()?.displayName).toBe('Kristinn R');
   });
 });

@@ -5,6 +5,7 @@ import { AuthControls, useAuth } from '@auth';
 import { AddContactButton } from '@features/contacts';
 import { NotificationsToggle } from '@features/notifications';
 import { StartCallButton } from '@features/call';
+import { SettingsButton } from '@features/settings';
 import { useI18n } from '@shared/i18n';
 import { useP2PContext } from '@shared/p2p-context.js';
 
@@ -19,7 +20,6 @@ import {
   type Conversation,
 } from '../stores/conversation/conversation-list-state';
 
-import SettingsButton from './SettingsButton';
 import topbarStyles from './TopBar.module.css';
 
 export type ViewMode = 'home' | 'call' | 'contacts' | 'conversations';
