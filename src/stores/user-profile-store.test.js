@@ -22,6 +22,7 @@ const mocks = vi.hoisted(() => ({
   findByEmails: vi.fn(),
   searchByHandle: vi.fn(),
   workerRequest: vi.fn(),
+  listeners: new Map(),
 }));
 
 vi.mock('../auth/index.js', () => ({
@@ -31,7 +32,10 @@ vi.mock('../auth/index.js', () => ({
 }));
 
 vi.mock('../shared/events/index.js', () => ({
-  subscribe: vi.fn(() => () => {}),
+  subscribe: vi.fn((event, handler) => {
+    mocks.listeners.set(event, handler);
+    return () => mocks.listeners.delete(event);
+  }),
 }));
 
 vi.mock('../infra/firebase-rtdb.js', () => ({
@@ -70,15 +74,14 @@ vi.mock('../storage/worker-request.js', () => ({
 }));
 
 async function flushAsync() {
-  await Promise.resolve();
-  await Promise.resolve();
-  await Promise.resolve();
+  await new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 describe('user-profile-store', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
+    mocks.listeners.clear();
     mocks.authState.isLoggedIn = true;
     mocks.authState.user = {
       uid: 'user-1',
@@ -121,15 +124,15 @@ describe('user-profile-store', () => {
     await flushAsync();
 
     expect(mocks.saveUserProfile).not.toHaveBeenCalled();
-    // Per-field seed-only: the write preserves the existing D1 displayName
-    // (not the provider's 'Kristinn Roach'), but fills photoURL from the
-    // provider since D1 had none.
+    // Per-field seed-only: omit already-stored displayName/username so directory
+    // refresh neither resends legacy names nor clobbers concurrent edits, while
+    // filling missing photoURL from the provider.
     expect(mocks.register).toHaveBeenCalledWith(
       expect.objectContaining({
-        displayName: 'Crystal Quicksand',
+        displayName: null,
         photoURL: 'https://example.test/google-photo.jpg',
       }),
-      expect.anything(),
+      { username: null },
     );
     expect(getLoggedInUserProfile()).toEqual({
       uid: 'user-1',
@@ -169,13 +172,109 @@ describe('user-profile-store', () => {
     getLoggedInUserProfile();
     await flushAsync();
 
-    expect(mocks.saveUserProfile).toHaveBeenCalledWith(mocks.providerSeed);
+    expect(mocks.saveUserProfile).toHaveBeenCalledWith({
+      uid: 'user-1',
+      email: 'crystalquicksand@gmail.com',
+      displayName: 'Kristinn Roach',
+      photoURL: 'https://example.test/google-photo.jpg',
+    });
     expect(mocks.workerRequest).toHaveBeenCalledWith(
       'PUT',
       '/users/me/profile',
       expect.objectContaining({ username: 'kristinn_roach' }),
     );
     expect(getLoggedInUserProfile()?.username).toBe('crystal_quicksand');
+  });
+
+  it('invalidates and reloads the cached profile on a direct account switch', async () => {
+    mocks.workerRequest.mockResolvedValue({
+      profile: {
+        displayName: 'Alice',
+        photoURL: null,
+        username: 'alice_1',
+        discoverable: true,
+      },
+    });
+
+    const { getLoggedInUserProfile } = await import('./user-profile-store.js');
+    await flushAsync();
+    expect(getLoggedInUserProfile()?.uid).toBe('user-1');
+
+    // Switch UID directly while isLoggedIn stays true.
+    mocks.authState.user = { uid: 'user-2', email: 'bob@example.com' };
+    mocks.providerSeed = {
+      uid: 'user-2',
+      displayName: 'Bob',
+      username: null,
+      email: 'bob@example.com',
+      photoURL: null,
+    };
+    mocks.workerRequest.mockResolvedValue({
+      profile: {
+        displayName: 'Bob',
+        photoURL: null,
+        username: 'bob_2',
+        discoverable: false,
+      },
+    });
+
+    // Even before the auth event fires, getter never exposes the old UID.
+    expect(getLoggedInUserProfile()).toBeNull();
+    mocks.listeners.get('evt:auth:state:changed')?.({
+      state: { isLoggedIn: true, user: mocks.authState.user },
+    });
+    await flushAsync();
+
+    expect(getLoggedInUserProfile()).toMatchObject({
+      uid: 'user-2',
+      displayName: 'Bob',
+      username: 'bob_2',
+      discoverable: false,
+    });
+  });
+
+  it('preserves a concurrent discoverable toggle when a slower profile save finishes', async () => {
+    mocks.workerRequest.mockResolvedValue({
+      profile: {
+        displayName: 'Kristinn',
+        photoURL: null,
+        username: 'kristinn',
+        discoverable: true,
+      },
+    });
+
+    const { getLoggedInUserProfile, updateOwnProfile, setDiscoverable } =
+      await import('./user-profile-store.js');
+    await flushAsync();
+
+    let resolveProfileSave;
+    mocks.workerRequest
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveProfileSave = resolve;
+          }),
+      )
+      .mockResolvedValueOnce({ ok: true });
+
+    const profileSave = updateOwnProfile({ displayName: 'Kristinn R' });
+    await setDiscoverable(false);
+    expect(getLoggedInUserProfile()?.discoverable).toBe(false);
+
+    resolveProfileSave({
+      profile: {
+        displayName: 'Kristinn R',
+        photoURL: null,
+        username: 'kristinn',
+        discoverable: true,
+      },
+    });
+    await profileSave;
+
+    expect(getLoggedInUserProfile()).toMatchObject({
+      displayName: 'Kristinn R',
+      discoverable: false,
+    });
   });
 
   it('marks username read-only for password accounts and rejects username updates', async () => {
@@ -205,6 +304,52 @@ describe('user-profile-store', () => {
     await expect(updateOwnProfile({ username: 'other_name' })).rejects.toThrow(
       'username_not_editable',
     );
+  });
+
+  it('seeds a password account signup username into an empty D1 profile instead of deriving from displayName', async () => {
+    mocks.authState.user = { uid: 'pw-new', email: null };
+    mocks.providerSeed = {
+      uid: 'pw-new',
+      displayName: 'Alice Smith',
+      username: 'alice_pw',
+      email: null,
+      photoURL: null,
+    };
+    mocks.workerRequest
+      .mockResolvedValueOnce({
+        profile: {
+          displayName: null,
+          photoURL: null,
+          username: null,
+          discoverable: true,
+        },
+      })
+      .mockResolvedValueOnce({
+        profile: { username: 'alice_pw' },
+      })
+      .mockResolvedValueOnce({
+        profile: {
+          displayName: 'Alice Smith',
+          photoURL: null,
+          username: 'alice_pw',
+          discoverable: true,
+        },
+      });
+
+    const { getLoggedInUserProfile } = await import('./user-profile-store.js');
+    await flushAsync();
+
+    expect(mocks.workerRequest).toHaveBeenCalledWith(
+      'PUT',
+      '/users/me/profile',
+      { username: 'alice_pw' },
+    );
+    expect(getLoggedInUserProfile()).toMatchObject({
+      uid: 'pw-new',
+      displayName: 'Alice Smith',
+      username: 'alice_pw',
+      usernameEditable: false,
+    });
   });
 
   it('updates own profile and discoverable state, ignoring stale responses after logout', async () => {
@@ -279,6 +424,12 @@ describe('user-profile-store', () => {
       },
     });
     await expect(pending).resolves.toBeNull();
+    // Stale user-1 write neither leaks onto user-2 nor overwrites user-1's cache.
+    expect(getLoggedInUserProfile()).toBeNull();
+    mocks.authState.user = {
+      uid: 'user-1',
+      email: 'crystalquicksand@gmail.com',
+    };
     expect(getLoggedInUserProfile()?.displayName).toBe('Kristinn R');
   });
 });

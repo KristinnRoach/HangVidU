@@ -5,6 +5,7 @@
 import { ref, set } from 'firebase/database';
 import { createSignal } from 'solid-js';
 import { convertToEnglishLetters } from '../../shared/utils/transliteration.js';
+import { DISPLAY_NAME_MAX_LENGTH } from '../../shared/constants';
 
 import {
   getAuthProviderProfileSeed,
@@ -36,6 +37,7 @@ type AuthProviderProfileSeed = AuthUser & {
 type UserLike = {
   uid?: string;
   displayName?: string | null;
+  username?: string | null;
   email?: string | null;
   photoURL?: string | null;
 };
@@ -138,11 +140,12 @@ function logProfileLoadFailure(error: unknown) {
 }
 
 export function getLoggedInUserProfile(): LoggedInUserProfile | null {
+  const uid = (getAuthState().user as AuthUser | null)?.uid;
+  if (!uid) return null;
   const cached = loggedInUserProfile();
-  if (!cached) {
-    void loadLoggedInUserProfile().catch(logProfileLoadFailure);
-  }
-  return cached;
+  if (cached && cached.uid === uid) return cached;
+  void loadLoggedInUserProfile().catch(logProfileLoadFailure);
+  return null;
 }
 
 // ponytail: no in-flight dedup — concurrent cache-miss loads may fire a few
@@ -176,32 +179,42 @@ async function hydrateLoggedInUserProfile(
     email: user.email,
     photoURL: null,
   };
+  const seededDisplayName =
+    seed.displayName?.trim().slice(0, DISPLAY_NAME_MAX_LENGTH) || null;
   let profile = await fetchOwnProfile();
   // The writes below hit /users/me/* using the *current* auth token, so a user
   // switch during any await would PUT this (old) user's seed onto the new user.
   // Re-check the session after each async boundary and bail if it moved on.
   if (!isCurrentAuthUser(user)) return null;
 
-  // D1 is the source of truth: the provider seed fills a field only when D1
-  // has none, and never overwrites an existing value. Backend uses
-  // COALESCE(?, col) — the *sent* value wins — so resolve to existing-or-seed
-  // here and pass it to every write below.
+  // D1 is the source of truth: only send provider seed fields when D1 lacks
+  // them. Omitting already-stored fields avoids resending legacy >80-char
+  // names via PUT /users/me/profile's COALESCE.
   const writeSeed = {
     ...seed,
-    displayName: profile?.displayName ?? seed.displayName,
+    displayName: profile?.displayName ?? seededDisplayName,
     photoURL: profile?.photoURL ?? seed.photoURL,
+  };
+  const missingProfileSeed = {
+    uid: user.uid,
+    email: user.email,
+    displayName: profile?.displayName ? null : seededDisplayName,
+    photoURL: profile?.photoURL ? null : seed.photoURL,
   };
 
   if (!profile?.displayName && !profile?.photoURL) {
-    await savePublicUserProfile(writeSeed);
+    await savePublicUserProfile(missingProfileSeed);
   }
   if (!isCurrentAuthUser(user)) return null;
 
   const { handle } = await ensureHandle(writeSeed, profile?.username);
   if (!isCurrentAuthUser(user)) return null;
   if (user.email) {
-    await syncLoggedInUserEmailLookup(writeSeed, { username: handle });
+    await syncLoggedInUserEmailLookup(writeSeed, missingProfileSeed, {
+      username: handle,
+    });
   }
+  if (!isCurrentAuthUser(user)) return null;
 
   profile = await fetchOwnProfile();
   const next: LoggedInUserProfile = {
@@ -225,18 +238,28 @@ function setupLoggedInUserProfileSync() {
   if (subscribedToAuth) return;
   subscribedToAuth = true;
 
-  subscribe('evt:auth:session:logged-in', () => {
-    // Don't leave the previous user's profile visible while the new one loads
-    // (sender/caller/display names read this). Clear only on an actual user
-    // switch, so a same-user token re-emit doesn't flash the guest fallback.
-    const uid = (getAuthState().user as AuthUser | null)?.uid;
-    const cached = loggedInUserProfile();
-    if (cached && cached.uid !== uid) setLoggedInUserProfile(null);
-    void loadLoggedInUserProfile().catch(logProfileLoadFailure);
-  });
-  subscribe('evt:auth:session:logged-out', () => {
-    setLoggedInUserProfile(null);
-  });
+  // Subscribe to canonical state changes so login, logout, and direct UID
+  // switches while isLoggedIn stays true all invalidate and reload cleanly.
+  subscribe(
+    'evt:auth:state:changed',
+    (payload?: {
+      state?: { isLoggedIn?: boolean; user?: AuthUser | null };
+    }) => {
+      const auth = payload?.state ?? getAuthState();
+      const uid = auth?.isLoggedIn ? (auth.user?.uid ?? null) : null;
+      if (!uid) {
+        setLoggedInUserProfile(null);
+        return;
+      }
+      const cached = loggedInUserProfile();
+      if (cached && cached.uid !== uid) {
+        setLoggedInUserProfile(null);
+      }
+      if (!cached || cached.uid !== uid) {
+        void loadLoggedInUserProfile().catch(logProfileLoadFailure);
+      }
+    },
+  );
 
   if (getAuthState().isLoggedIn) {
     void loadLoggedInUserProfile().catch(logProfileLoadFailure);
@@ -289,7 +312,9 @@ export async function updateOwnProfile(
     photoURL: saved?.photoURL ?? base?.photoURL ?? null,
     username: saved?.username ?? body.username ?? base?.username ?? null,
     email: user.email,
-    discoverable: saved?.discoverable ?? base?.discoverable ?? true,
+    // PUT /users/me/profile never changes discoverable; keep the latest cached
+    // value so a slower profile save can't undo a concurrent discovery toggle.
+    discoverable: base?.discoverable ?? saved?.discoverable ?? true,
     usernameEditable,
   };
   setLoggedInUserProfile(next);
@@ -311,16 +336,7 @@ export async function setDiscoverable(discoverable: boolean): Promise<boolean> {
 
 async function claimUsername(user: UserLike, username: string) {
   if (!user?.uid) throw new Error('user required');
-  const body: {
-    displayName: string | null;
-    photoURL: string | null;
-    username: string;
-    emailHash?: string;
-  } = {
-    displayName: user.displayName || null,
-    photoURL: user.photoURL || null,
-    username,
-  };
+  const body: { username: string; emailHash?: string } = { username };
   if (user.email) body.emailHash = hashEmail(user.email);
   const { profile } = await getRequest()('PUT', '/users/me/profile', body);
   return profile ?? null;
@@ -368,6 +384,13 @@ async function ensureHandle(user: UserLike, existingUsername?: string | null) {
   if (!user?.uid) return { handle: null, assigned: false };
   if (existingUsername) return { handle: existingUsername, assigned: false };
 
+  // Password accounts already have a signup username in their auth seed; seed
+  // it directly into D1 instead of generating one from displayName.
+  if (user.username) {
+    const saved = await claimUsername(user, user.username);
+    return { handle: saved?.username ?? user.username, assigned: true };
+  }
+
   for (let attempt = 0; attempt < 5; attempt++) {
     const suffix = attempt === 0 ? '' : String(randomSuffix());
     try {
@@ -382,11 +405,21 @@ async function ensureHandle(user: UserLike, existingUsername?: string | null) {
 
 async function syncLoggedInUserEmailLookup(
   user: AuthProviderProfileSeed,
+  missingD1Seed: {
+    uid: string;
+    email: string | null;
+    displayName: string | null;
+    photoURL: string | null;
+  },
   opts: { username?: string | null } = {},
 ) {
-  // Keep D1's email-hash/handle lookup fields current for this account.
-  if (user.email) {
-    await getDiscovery().register({ ...user, email: user.email }, opts);
+  // Keep D1's email-hash/missing-seed fields current without re-sending already
+  // stored displayName/username values.
+  if (missingD1Seed.email) {
+    await getDiscovery().register(
+      { ...missingD1Seed, email: missingD1Seed.email },
+      { username: null },
+    );
   }
 
   // Legacy RTDB usersByEmail: NOT migratable yet. signInWithUsernameOrEmail resolves
