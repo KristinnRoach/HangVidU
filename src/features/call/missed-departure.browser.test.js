@@ -27,11 +27,18 @@ vi.mock('@sentry/browser', () => ({
 // Only the signaling network/server is simulated. Both native WebRTC rooms,
 // the Solid adapter, reconnecting transport, DO adapter and controller are real.
 // Worker tests separately verify persistence/expiry of this wire snapshot.
-function createNetwork({ replay, autoOpen = true }) {
+function createNetwork({ replay, autoOpen = true, holdOnClose = false }) {
   const sockets = [];
   const departures = new Set();
-  const peers = () =>
-    sockets.filter((ws) => ws.peerId).map((ws) => ({ peerId: ws.peerId }));
+  const heldPeers = new Set();
+  const peers = () => {
+    const liveIds = new Set(
+      sockets.filter((ws) => ws.peerId).map((ws) => ws.peerId),
+    );
+    return [...new Set([...liveIds, ...heldPeers])].map((peerId) => ({
+      peerId,
+    }));
+  };
   const broadcast = (departed) => {
     for (const ws of sockets) {
       ws.receive({
@@ -83,18 +90,32 @@ function createNetwork({ replay, autoOpen = true }) {
       this.sent.push(message);
       queueMicrotask(() => {
         if (message.t === 'join') {
+          const wasPresent =
+            this.peerId === message.peerId ||
+            sockets.some((ws) => ws.peerId === message.peerId) ||
+            heldPeers.has(message.peerId);
+          const evicted = Boolean(message.resume && !wasPresent);
+          heldPeers.delete(message.peerId);
           this.peerId = message.peerId;
           departures.delete(this.peerId);
-          broadcast();
+          const peersMessage = { t: 'peers', peers: peers() };
+          this.receive(peersMessage);
           this.receive({
             t: 'joined',
             peerId: this.peerId,
             requestId: message.requestId,
+            ...(evicted ? { evicted: true } : {}),
           });
+          for (const ws of sockets) {
+            if (ws !== this) ws.receive(peersMessage);
+          }
         } else if (message.t === 'leave') {
           const id = this.peerId;
           this.peerId = null;
-          if (id) departures.add(id);
+          if (id) {
+            heldPeers.delete(id);
+            departures.add(id);
+          }
           broadcast(id ? [id] : undefined);
         } else if (message.t === 'relay') {
           if (!this.peerId) {
@@ -114,14 +135,17 @@ function createNetwork({ replay, autoOpen = true }) {
     }
     close() {
       if (this.readyState === Socket.CLOSED) return;
-      const hadPresence = this.peerId !== null;
+      const droppedId = this.peerId;
       this.peerId = null;
       this.readyState = Socket.CLOSED;
-      if (hadPresence) broadcast();
+      if (droppedId) {
+        if (holdOnClose) heldPeers.add(droppedId);
+        else broadcast();
+      }
       this.dispatch('close', {});
     }
   }
-  return { Socket, sockets, departures };
+  return { Socket, sockets, departures, heldPeers };
 }
 
 describe('call recovery and missed hangups through DO signaling', () => {
@@ -136,7 +160,13 @@ describe('call recovery and missed hangups through DO signaling', () => {
   it.each(['initiator', 'joiner'])(
     'replays a queued %s recovery message after rejoining',
     async (role) => {
-      const network = createNetwork({ replay: false, autoOpen: false });
+      // Peer stays held in drop grace during brief socket disconnect, so
+      // queued ICE recovery messages replay onto the still-live peer connection.
+      const network = createNetwork({
+        replay: false,
+        autoOpen: false,
+        holdOnClose: true,
+      });
       vi.stubGlobal('WebSocket', network.Socket);
       const a = createRoomSignaling({ roomId: 'recovery' });
       const b = createRoomSignaling({ roomId: 'recovery' });
@@ -331,4 +361,83 @@ describe('call recovery and missed hangups through DO signaling', () => {
       await expect.poll(() => p2p.state()).toBe('idle');
     },
   );
+
+  it('rebuilds the peer connection and data channel when an evicted initiator resumes', async () => {
+    // holdOnClose: false models a drop that outlived the server's grace window,
+    // so the joiner tears down its session before the initiator reconnects.
+    const network = createNetwork({
+      replay: false,
+      autoOpen: false,
+      holdOnClose: false,
+    });
+    vi.stubGlobal('WebSocket', network.Socket);
+    const errors = [];
+    const options = {
+      roomId: 'evicted-initiator',
+      createSignaling: createRoomSignaling,
+      localStream: new MediaStream(),
+      dataChannel: true,
+      dataChannelOpenTimeoutMs: 4000,
+      rtcConfig: { iceServers: [] },
+      iceRecovery: { maxAttempts: 1, attemptTimeoutMs: 3000 },
+      onError: ({ error }) => errors.push(error),
+    };
+    // 'a-peer' < 'b-peer' so 'a-peer' is the initiator and 'b-peer' is the joiner.
+    const initiator = new P2PRoom({ ...options, peerId: 'a-peer' });
+    const joiner = new P2PRoom({ ...options, peerId: 'b-peer' });
+    cleanups.push(
+      () => initiator.dispose(),
+      () => joiner.dispose(),
+    );
+    await expect.poll(() => network.sockets.length).toBe(2);
+    network.sockets.forEach((socket) => socket.open());
+    await Promise.all([initiator.ready, joiner.ready]);
+
+    await expect
+      .poll(
+        () => [
+          initiator.dataChannels.get('b-peer')?.readyState,
+          joiner.dataChannels.get('a-peer')?.readyState,
+        ],
+        { timeout: 6000 },
+      )
+      .toEqual(['open', 'open']);
+
+    const originalPc = initiator.getPeerConnection('b-peer');
+    const originalPair = initiator.pairs.get('b-peer');
+
+    // Initiator's signaling drops past grace: joiner tears down its pair while
+    // initiator's stale PC attempts ICE recovery and queues a stale offer.
+    network.sockets[0].close();
+    await expect
+      .poll(() => joiner.getPeerConnection('a-peer'), { timeout: 3000 })
+      .toBeNull();
+    originalPair.peer._startIceRecovery('failed');
+
+    await expect.poll(() => network.sockets.length, { timeout: 3000 }).toBe(3);
+    network.sockets.at(-1).open();
+
+    // Eviction resets the initiator's stale pair and establishes a fresh PC +
+    // open data channel without hitting DATA_CHANNEL_OPEN_TIMEOUT.
+    await expect
+      .poll(
+        () => [
+          initiator.getPeerConnection('b-peer') !== null &&
+            initiator.getPeerConnection('b-peer') !== originalPc,
+          initiator.dataChannels.get('b-peer')?.readyState,
+          joiner.dataChannels.get('a-peer')?.readyState,
+        ],
+        { timeout: 8000 },
+      )
+      .toEqual([true, 'open', 'open']);
+
+    const received = vi.fn();
+    joiner.on('dataChannelMessage', ({ data }) => received(data));
+    initiator.send('b-peer', 'after-eviction');
+    await expect
+      .poll(() => received.mock.calls.length, { timeout: 4000 })
+      .toBe(1);
+    expect(received).toHaveBeenCalledWith('after-eviction');
+    expect(errors).toEqual([]);
+  }, 15000);
 });

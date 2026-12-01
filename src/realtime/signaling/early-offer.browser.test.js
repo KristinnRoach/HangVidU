@@ -29,6 +29,8 @@ vi.mock('../signaling-socket', () => ({
         return () => {};
       },
       clearQueue() {},
+      holdQueue() {},
+      releaseQueue() {},
       close() {
         handlers.clear();
       },

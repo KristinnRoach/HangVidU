@@ -74,6 +74,13 @@ export type ClientMessage =
 /**
  * Durable Object → client.
  *
+ * `joined.evicted` is set to `true` when a `resume: true` join re-admits an
+ * endpoint whose drop-grace window already expired (so other peers were told
+ * it dropped and tore down their peer connections). The resuming client drops
+ * stale queued relays and resets its local pairs before re-entering the room.
+ * The client sends nothing until it has applied the ack, so its next message
+ * confirms the reset; a resume before that confirmation is flagged again.
+ *
  * `departed` lists peers that left explicitly (`{t:'leave'}`) in the same
  * snapshot where they disappear from `peers`, or replays recent explicit
  * leaves in the connect-time snapshot for clients that missed that removal.
@@ -81,7 +88,7 @@ export type ClientMessage =
  * member without a `departed` entry as a silent drop.
  */
 export type ServerMessage =
-  | { t: 'joined'; peerId: PeerId; requestId?: string }
+  | { t: 'joined'; peerId: PeerId; requestId?: string; evicted?: true }
   | { t: 'peers'; peers: PresenceMember[]; departed?: PeerId[] }
   | { t: 'relay'; from: PeerId; channel: RelayChannel; data: unknown }
   | { t: 'error'; message: string; requestId?: string };
