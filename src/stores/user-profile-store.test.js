@@ -452,6 +452,33 @@ describe('user-profile-store', () => {
     expect(handleClaims).toHaveLength(1);
   });
 
+  it('stops handle claim retries once the account changes', async () => {
+    let rejectFirstClaim;
+    mocks.workerRequest
+      .mockResolvedValueOnce({
+        profile: { displayName: null, photoURL: null, username: null },
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectFirstClaim = reject;
+          }),
+      );
+
+    await import('./user-profile-store.js');
+    await flushAsync();
+
+    mocks.authState.user = { uid: 'user-2', email: 'bob@example.com' };
+    rejectFirstClaim(Object.assign(new Error('conflict'), { status: 409 }));
+    await flushAsync();
+
+    const handleClaims = mocks.workerRequest.mock.calls.filter(
+      ([method, path, body]) =>
+        method === 'PUT' && path === '/users/me/profile' && body?.username,
+    );
+    expect(handleClaims).toHaveLength(1);
+  });
+
   it('reports a failed load and reloads only on retry', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     mocks.workerRequest.mockRejectedValueOnce(new Error('network down'));

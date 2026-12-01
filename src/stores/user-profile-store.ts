@@ -425,12 +425,17 @@ async function ensureHandle(user: UserLike, existingUsername?: string | null) {
 
   // Password accounts already have a signup username in their auth seed; seed
   // it directly into D1 instead of generating one from displayName.
+  // Claims PUT with the current session's token, so stop once the account
+  // changes; otherwise a retry would write this user's handle onto the next.
+  const stillCurrent = () => currentAuthUid() === user.uid;
   if (user.username) {
+    if (!stillCurrent()) return { handle: null, assigned: false };
     const saved = await claimUsername(user, user.username);
     return { handle: saved?.username ?? user.username, assigned: true };
   }
 
   for (let attempt = 0; attempt < 5; attempt++) {
+    if (!stillCurrent()) return { handle: null, assigned: false };
     const suffix = attempt === 0 ? '' : String(randomSuffix());
     try {
       const saved = await claimUsername(user, suggestHandle(user, suffix));
