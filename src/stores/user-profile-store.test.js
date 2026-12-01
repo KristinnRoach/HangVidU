@@ -479,6 +479,47 @@ describe('user-profile-store', () => {
     expect(handleClaims).toHaveLength(1);
   });
 
+  it('drops a hydration from an earlier login after an A -> B -> A switch', async () => {
+    let resolveFirstRead;
+    mocks.workerRequest
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            resolveFirstRead = resolve;
+          }),
+      )
+      .mockResolvedValue({
+        profile: { displayName: 'Saved', photoURL: null, username: 'saved' },
+      });
+
+    const { getLoggedInUserProfile } = await import('./user-profile-store.js');
+    const userA = { ...mocks.authState.user };
+    const switchTo = (user) => {
+      mocks.authState.user = user;
+      mocks.listeners.get('evt:auth:state:changed')?.({
+        state: { isLoggedIn: true, user },
+      });
+    };
+    switchTo({ uid: 'user-2', email: 'bob@example.com' });
+    switchTo(userA);
+    await flushAsync();
+    expect(getLoggedInUserProfile()?.username).toBe('saved');
+
+    // The first A hydration read an empty profile before the switches.
+    resolveFirstRead({
+      profile: { displayName: null, photoURL: null, username: null },
+    });
+    await flushAsync();
+
+    const handleClaims = mocks.workerRequest.mock.calls.filter(
+      ([method, path, body]) =>
+        method === 'PUT' && path === '/users/me/profile' && body?.username,
+    );
+    expect(handleClaims).toHaveLength(0);
+    expect(mocks.saveUserProfile).not.toHaveBeenCalled();
+    expect(getLoggedInUserProfile()?.username).toBe('saved');
+  });
+
   it('reports a failed load and reloads only on retry', async () => {
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     mocks.workerRequest.mockRejectedValueOnce(new Error('network down'));
