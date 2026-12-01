@@ -9,6 +9,7 @@ Push backend internals live under [push-notifications](./push-notifications/):
 - `config.js`: region and Web Push setup
 - `auth.js`: request auth verification
 - `notification-payload-builder.js`: normalized push payload builders
-- `subscription-ownership-store.js`: subscription keying and ownership updates
-- `web-push-delivery.js`: delivery fan-out and stale cleanup
-- `*-handler.js`: Firebase HTTP / RTDB handler logic
+- `subscription-ownership-store.js`: subscription/token keying and exclusive ownership updates
+- `web-push-delivery.js`: Web Push delivery fan-out and stale cleanup
+- `fcm-delivery.js`: FCM call delivery fan-out and stale token cleanup
+- `*-handler.js`: Firebase HTTP handler logic

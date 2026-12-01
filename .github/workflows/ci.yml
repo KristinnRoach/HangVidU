@@ -45,8 +45,9 @@ jobs:
       - run: vp run lint:cf
       - run: vp run test:cf
       - run: npm ci --prefix backend/firebase
+      - run: npm test --prefix backend/firebase
       - name: Load Firebase Functions
-        run: node -e "const f = require('./backend/firebase'); if (Object.keys(f).length !== 5) process.exit(1)"
+        run: node -e "const f = require('./backend/firebase'); if (Object.keys(f).length !== 7) process.exit(1)"
       - run: vp build
 
   # Runs after merge and daily so PRs stay fast; a failure on main opens an issue.

@@ -12,6 +12,12 @@ const {
   handleRemovePushSubscription,
 } = require('./push-notifications/remove-push-subscription-handler');
 const {
+  handleRegisterNativePushToken,
+} = require('./push-notifications/register-native-push-token-handler');
+const {
+  handleRemoveNativePushToken,
+} = require('./push-notifications/remove-native-push-token-handler');
+const {
   handleSendCallNotification,
 } = require('./push-notifications/send-call-notification-handler');
 const {
@@ -34,6 +40,22 @@ exports.removePushSubscription = onRequest(
     region: REGION,
   },
   handleRemovePushSubscription,
+);
+
+exports.registerNativePushToken = onRequest(
+  {
+    cors: true,
+    region: REGION,
+  },
+  handleRegisterNativePushToken,
+);
+
+exports.removeNativePushToken = onRequest(
+  {
+    cors: true,
+    region: REGION,
+  },
+  handleRemoveNativePushToken,
 );
 
 exports.sendCallNotification = onRequest(
