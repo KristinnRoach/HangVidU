@@ -131,12 +131,15 @@ function getRequest() {
 
 const [loggedInUserProfile, setLoggedInUserProfile] =
   createSignal<LoggedInUserProfile | null>(null);
-let subscribedToAuth = false;
-let unsubscribeProfileWake: (() => void) | undefined;
-let inflightProfileLoad: {
+const [profileLoadFailedUid, setProfileLoadFailedUid] = createSignal<
+  string | null
+>(null);
+let profileLoad: {
   uid: string;
   promise: Promise<LoggedInUserProfile | null>;
 } | null = null;
+let subscribedToAuth = false;
+let unsubscribeProfileWake: (() => void) | undefined;
 
 function logProfileLoadFailure(error: unknown) {
   console.error(
@@ -145,33 +148,57 @@ function logProfileLoadFailure(error: unknown) {
   );
 }
 
+function currentAuthUid() {
+  return (getAuthState().user as AuthUser | null)?.uid ?? null;
+}
+
 export function getLoggedInUserProfile(): LoggedInUserProfile | null {
-  const uid = (getAuthState().user as AuthUser | null)?.uid;
+  const uid = currentAuthUid();
   if (!uid) return null;
   const cached = loggedInUserProfile();
   if (cached && cached.uid === uid) return cached;
-  void loadLoggedInUserProfile().catch(logProfileLoadFailure);
+  // After a failure, wait for an explicit retry instead of reloading on every read.
+  if (profileLoadFailedUid() !== uid) {
+    void loadLoggedInUserProfile().catch(logProfileLoadFailure);
+  }
   return null;
 }
 
-// Single-flight per uid so concurrent callers (TopBar read + login event)
-// share one hydration pass instead of firing duplicate reads and PUT writes.
-async function loadLoggedInUserProfile(): Promise<LoggedInUserProfile | null> {
+export function hasLoggedInUserProfileLoadFailed(): boolean {
+  const uid = currentAuthUid();
+  return !!uid && profileLoadFailedUid() === uid;
+}
+
+export function retryLoggedInUserProfileLoad(): void {
+  setProfileLoadFailedUid(null);
+  void loadLoggedInUserProfile().catch(logProfileLoadFailure);
+}
+
+// One hydration per signed-in user at a time: each hydration claims a handle
+// from its own earlier read, so an overlapping slower one could overwrite a
+// username the user saved after the faster one finished.
+function loadLoggedInUserProfile(): Promise<LoggedInUserProfile | null> {
   const user = getAuthState().user as AuthUser | null;
   if (!user?.uid) {
-    inflightProfileLoad = null;
+    profileLoad = null;
     setLoggedInUserProfile(null);
-    return null;
+    return Promise.resolve(null);
   }
-  if (inflightProfileLoad?.uid === user.uid) {
-    return inflightProfileLoad.promise;
-  }
-  const promise = hydrateLoggedInUserProfile(user).finally(() => {
-    if (inflightProfileLoad?.promise === promise) {
-      inflightProfileLoad = null;
-    }
-  });
-  inflightProfileLoad = { uid: user.uid, promise };
+  if (profileLoad?.uid === user.uid) return profileLoad.promise;
+
+  const promise = hydrateLoggedInUserProfile(user)
+    .then((loaded) => {
+      if (loaded) setProfileLoadFailedUid(null);
+      return loaded;
+    })
+    .catch((error: unknown) => {
+      if (isCurrentAuthUser(user)) setProfileLoadFailedUid(user.uid);
+      throw error;
+    })
+    .finally(() => {
+      if (profileLoad?.promise === promise) profileLoad = null;
+    });
+  profileLoad = { uid: user.uid, promise };
   return promise;
 }
 
@@ -252,8 +279,11 @@ async function hydrateLoggedInUserProfile(
 function startProfileWakeRetry() {
   if (unsubscribeProfileWake) return;
   unsubscribeProfileWake = subscribeToWakeSignals(() => {
-    if (loggedInUserProfile() || !getAuthState().isLoggedIn) return;
-    void loadLoggedInUserProfile().catch(logProfileLoadFailure);
+    const uid = currentAuthUid();
+    if (!uid || !getAuthState().isLoggedIn) return;
+    const cached = loggedInUserProfile();
+    if (cached && cached.uid === uid) return;
+    retryLoggedInUserProfileLoad();
   });
 }
 
@@ -277,7 +307,7 @@ function setupLoggedInUserProfileSync() {
       const uid = auth?.isLoggedIn ? (auth.user?.uid ?? null) : null;
       if (!uid) {
         stopProfileWakeRetry();
-        inflightProfileLoad = null;
+        profileLoad = null;
         setLoggedInUserProfile(null);
         return;
       }

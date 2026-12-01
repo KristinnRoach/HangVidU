@@ -1,4 +1,11 @@
-import { Show, createSignal, onCleanup, type Accessor } from 'solid-js';
+import {
+  Match,
+  Show,
+  Switch,
+  createSignal,
+  onCleanup,
+  type Accessor,
+} from 'solid-js';
 
 import { validateUsername } from '@auth';
 import Button from '@components/Button';
@@ -8,6 +15,8 @@ import TextField from '@components/TextField';
 import { useI18n } from '@shared/i18n';
 import {
   getLoggedInUserProfile,
+  hasLoggedInUserProfileLoadFailed,
+  retryLoggedInUserProfileLoad,
   setDiscoverable,
   updateOwnProfile,
   type LoggedInUserProfile,
@@ -241,9 +250,21 @@ export function ProfileSection() {
 
   return (
     <SettingsSection title={t('settings.profile')}>
-      <Show when={profile()} fallback={<Spinner />}>
-        {(loaded) => <ProfileForm profile={loaded} />}
-      </Show>
+      <Switch fallback={<Spinner label={t('shared.loading')} />}>
+        <Match when={profile()}>
+          {(loaded) => <ProfileForm profile={loaded} />}
+        </Match>
+        <Match when={hasLoggedInUserProfileLoadFailed()}>
+          <div class='flex items-center gap-3'>
+            <p role='alert' class='m-0 text-sm text-danger'>
+              {t('settings.profile_load_failed')}
+            </p>
+            <Button onClick={() => retryLoggedInUserProfileLoad()}>
+              {t('shared.retry')}
+            </Button>
+          </div>
+        </Match>
+      </Switch>
     </SettingsSection>
   );
 }
