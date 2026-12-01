@@ -34,6 +34,15 @@ interface PendingDrop {
   evictionPending?: true;
 }
 
+interface DurableState {
+  /** Explicit leaves replayed to sockets that connect afterwards, oldest first. */
+  departures: [PeerId, number][];
+  pendingDrops: PendingDrop[];
+}
+
+type JoinMessage = Extract<ClientMessage, { t: 'join' }>;
+type Admission = { error: string } | { evicted: boolean; joinedAt: number };
+
 /** How long a silently dropped socket keeps its room slot before peers are
  * told it dropped. Covers typical Wi-Fi/cellular reconnect backoff. */
 export const DROP_GRACE_MS = 8_000;
@@ -54,6 +63,18 @@ function ownsPeerId(ownerUid: string, peerId: PeerId): boolean {
   return (
     peerId.startsWith(prefix) && UUID_PATTERN.test(peerId.slice(prefix.length))
   );
+}
+
+async function writeIfChanged(
+  storage: DurableObjectTransaction,
+  key: string,
+  stored: unknown[],
+  next: unknown[],
+): Promise<boolean> {
+  if (JSON.stringify(next) === JSON.stringify(stored)) return false;
+  if (next.length) await storage.put(key, next);
+  else await storage.delete(key);
+  return true;
 }
 
 /**
@@ -121,18 +142,15 @@ export class SignalingRoom extends DurableObject<Env> {
     } satisfies SocketState);
 
     // Watchers (connected, not joined) also receive the current presence.
-    const {
-      departures: recentDepartures,
-      pendingDrops,
-      expiredDrops,
-    } = await this.pruneDurableState();
+    const { departures, pendingDrops, expiredPeerIds } =
+      await this.updateDurableState();
     const peers = this.presenceMembers(pendingDrops);
-    if (expiredDrops) {
+    if (expiredPeerIds.length) {
       this.broadcastPeers(pendingDrops, undefined, server);
     }
-    const departed = recentDepartures.filter(
-      (peerId) => !peers.some((member) => member.peerId === peerId),
-    );
+    const departed = departures
+      .map(([peerId]) => peerId)
+      .filter((peerId) => !peers.some((member) => member.peerId === peerId));
     this.send(server, {
       t: 'peers',
       peers,
@@ -181,193 +199,26 @@ export class SignalingRoom extends DurableObject<Env> {
       this.setPeerState(ws, { peerId, data, joinedAt });
     }
     switch (message.t) {
-      case 'join': {
-        // Checked even when the ID is vacant, so a first registration cannot
-        // squat another account's ID.
-        if (!ownsPeerId(ownerUid, message.peerId))
-          return this.sendError(ws, 'unauthorized peerId', message.requestId);
-        const result = await this.ctx.storage.transaction(async (storage) => {
-          const {
-            departures,
-            pendingDrops,
-            departuresChanged,
-            expiredPeerIds,
-          } = await this.loadPrunedState(storage);
-          const expiredDrops = expiredPeerIds.length > 0;
-
-          // One endpoint per account: this join takes over the account's slot
-          // and join order from its previous socket or drop-grace slot, whether
-          // that is the same endpoint reconnecting or another window or device.
-          const previousLive = this.joinedSockets().filter(
-            (other) =>
-              other !== ws && this.getSocketState(other).ownerUid === ownerUid,
-          );
-          const previousDrops = pendingDrops.filter(
-            (drop) => drop.ownerUid === ownerUid,
-          );
-
-          // A resuming endpoint was offline while another endpoint took over.
-          if (
-            message.resume &&
-            (previousLive.some(
-              (other) => this.getSocketState(other).peerId !== message.peerId,
-            ) ||
-              previousDrops.some((drop) => drop.peerId !== message.peerId))
-          ) {
-            await this.persistState(
-              storage,
-              departures,
-              pendingDrops,
-              departuresChanged,
-              expiredDrops,
-            );
-            return {
-              error: ENDPOINT_REPLACED_ERROR,
-              pendingDrops,
-              expiredDrops,
-            } as const;
-          }
-
-          const otherOwners = new Set<string>();
-          for (const other of this.joinedSockets()) {
-            const otherOwner = this.getSocketState(other).ownerUid;
-            if (other !== ws && otherOwner && otherOwner !== ownerUid) {
-              otherOwners.add(otherOwner);
-            }
-          }
-          for (const drop of pendingDrops) {
-            if (drop.ownerUid !== ownerUid) otherOwners.add(drop.ownerUid);
-          }
-          if (otherOwners.size >= ROOM_MEMBER_LIMIT) {
-            await this.persistState(
-              storage,
-              departures,
-              pendingDrops,
-              departuresChanged,
-              expiredDrops,
-            );
-            return {
-              error: ROOM_FULL_ERROR,
-              pendingDrops,
-              expiredDrops,
-            } as const;
-          }
-
-          const priorEntries = [
-            ...[ws, ...previousLive].map((socket) =>
-              this.getSocketState(socket),
-            ),
-            ...previousDrops,
-          ];
-          const priorSelves = priorEntries.filter(
-            (entry) => entry.peerId === message.peerId,
-          );
-          const evicted = Boolean(
-            message.resume &&
-            (!priorSelves.length ||
-              priorSelves.some((entry) => entry.evictionPending)),
-          );
-          const heldOrders = priorEntries.flatMap(
-            (entry) => entry.joinedAt ?? [],
-          );
-          const joinedAt = heldOrders.length
-            ? Math.min(...heldOrders)
-            : this.nextJoinOrder();
-
-          const nextPendingDrops = pendingDrops.filter(
-            (drop) => drop.ownerUid !== ownerUid,
-          );
-          const nextDepartures = departures.filter(
-            ([peerId]) => peerId !== message.peerId,
-          );
-          await this.persistState(
-            storage,
-            nextDepartures,
-            nextPendingDrops,
-            departuresChanged || nextDepartures.length !== departures.length,
-            expiredDrops || nextPendingDrops.length !== pendingDrops.length,
-          );
-
-          for (const other of previousLive) this.retire(other);
-          const preAdmissionPeers = expiredPeerIds.includes(message.peerId)
-            ? this.presenceMembers(nextPendingDrops)
-            : null;
-          this.setPeerState(ws, {
-            peerId: message.peerId,
-            data: message.data,
-            joinedAt,
-            ...(evicted ? { evictionPending: true as const } : {}),
-          });
-          return {
-            error: null,
-            evicted,
-            pendingDrops: nextPendingDrops,
-            preAdmissionPeers,
-            expiredDrops,
-          } as const;
-        });
-
-        if (result.error) {
-          if (result.expiredDrops) this.broadcastPeers(result.pendingDrops);
-          return this.sendError(ws, result.error, message.requestId);
-        }
-
-        // Deliver the presence snapshot and join ack to this socket before
-        // notifying other sockets, so an evicted client resets stale local
-        // pairs before peers can react with fresh offers.
-        const payload: ServerMessage = {
-          t: 'peers',
-          peers: this.presenceMembers(result.pendingDrops),
-        };
-        this.send(ws, payload);
-        this.send(ws, {
-          t: 'joined',
-          peerId: message.peerId,
-          ...(message.requestId ? { requestId: message.requestId } : {}),
-          ...(result.evicted ? { evicted: true } : {}),
-        });
-        for (const other of this.ctx.getWebSockets()) {
-          if (other === ws) continue;
-          if (result.preAdmissionPeers) {
-            this.send(other, { t: 'peers', peers: result.preAdmissionPeers });
-          }
-          this.send(other, payload);
-        }
-        return;
-      }
+      case 'join':
+        return this.join(ws, ownerUid, message);
       case 'leave': {
         // Explicit leave: tag the departing peer as `left` on the same snapshot
         // where it drops out of presence, so the client can distinguish an
         // intentional hangup from a silent drop (socket close/error → dropped).
         const { peerId } = this.getSocketState(ws);
         this.clearPeerPresence(peerId);
-        const { pendingDrops } = await this.ctx.storage.transaction(
-          async (storage) => {
-            const {
-              departures,
-              pendingDrops: activeDrops,
-              departuresChanged,
-              expiredPeerIds,
-            } = await this.loadPrunedState(storage);
-            const nextDrops = peerId
-              ? activeDrops.filter((drop) => drop.peerId !== peerId)
-              : activeDrops;
-            const nextDepartures = peerId
-              ? [
-                  ...departures.filter(([id]) => id !== peerId),
+        const { pendingDrops } = await this.updateDurableState((state) =>
+          peerId
+            ? {
+                departures: [
+                  ...state.departures.filter(([id]) => id !== peerId),
                   [peerId, Date.now()] as [PeerId, number],
-                ].slice(-MAX_RECENT_DEPARTURES)
-              : departures;
-            await this.persistState(
-              storage,
-              nextDepartures,
-              nextDrops,
-              Boolean(peerId) || departuresChanged,
-              expiredPeerIds.length > 0 ||
-                nextDrops.length !== activeDrops.length,
-            );
-            return { pendingDrops: nextDrops };
-          },
+                ].slice(-MAX_RECENT_DEPARTURES),
+                pendingDrops: state.pendingDrops.filter(
+                  (drop) => drop.peerId !== peerId,
+                ),
+              }
+            : undefined,
         );
         this.broadcastPeers(pendingDrops, peerId ? [peerId] : undefined);
         return;
@@ -411,6 +262,135 @@ export class SignalingRoom extends DurableObject<Env> {
 
   // --- internals ---
 
+  private async join(
+    ws: WebSocket,
+    ownerUid: string,
+    message: JoinMessage,
+  ): Promise<void> {
+    const { peerId, requestId } = message;
+    // Checked even when the ID is vacant, so a first registration cannot
+    // squat another account's ID.
+    if (!ownsPeerId(ownerUid, peerId))
+      return this.sendError(ws, 'unauthorized peerId', requestId);
+
+    // One endpoint per account: this join takes over the account's slot and
+    // join order from its previous socket or drop-grace slot, whether that is
+    // the same endpoint reconnecting or another window or device.
+    const previousLive = this.joinedSockets().filter(
+      (other) =>
+        other !== ws && this.getSocketState(other).ownerUid === ownerUid,
+    );
+    let admission!: Admission;
+    const { pendingDrops, expiredPeerIds } = await this.updateDurableState(
+      (state) => {
+        admission = this.decideAdmission(
+          ws,
+          ownerUid,
+          message,
+          previousLive,
+          state.pendingDrops,
+        );
+        if ('error' in admission) return;
+        return {
+          departures: state.departures.filter(([id]) => id !== peerId),
+          pendingDrops: state.pendingDrops.filter(
+            (drop) => drop.ownerUid !== ownerUid,
+          ),
+        };
+      },
+    );
+
+    if ('error' in admission) {
+      if (expiredPeerIds.length) this.broadcastPeers(pendingDrops);
+      return this.sendError(ws, admission.error, requestId);
+    }
+
+    for (const other of previousLive) this.retire(other);
+    const preAdmissionPeers = expiredPeerIds.includes(peerId)
+      ? this.presenceMembers(pendingDrops)
+      : null;
+    this.setPeerState(ws, {
+      peerId,
+      data: message.data,
+      joinedAt: admission.joinedAt,
+      ...(admission.evicted ? { evictionPending: true as const } : {}),
+    });
+
+    // Deliver the presence snapshot and join ack to this socket before
+    // notifying other sockets, so an evicted client resets stale local pairs
+    // before peers can react with fresh offers.
+    const payload: ServerMessage = {
+      t: 'peers',
+      peers: this.presenceMembers(pendingDrops),
+    };
+    this.send(ws, payload);
+    this.send(ws, {
+      t: 'joined',
+      peerId,
+      ...(requestId ? { requestId } : {}),
+      ...(admission.evicted ? { evicted: true } : {}),
+    });
+    for (const other of this.ctx.getWebSockets()) {
+      if (other === ws) continue;
+      if (preAdmissionPeers) {
+        this.send(other, { t: 'peers', peers: preAdmissionPeers });
+      }
+      this.send(other, payload);
+    }
+  }
+
+  private decideAdmission(
+    ws: WebSocket,
+    ownerUid: string,
+    message: JoinMessage,
+    previousLive: WebSocket[],
+    pendingDrops: PendingDrop[],
+  ): Admission {
+    const previousDrops = pendingDrops.filter(
+      (drop) => drop.ownerUid === ownerUid,
+    );
+    const previousEntries = [
+      ...previousLive.map((other) => this.getSocketState(other)),
+      ...previousDrops,
+    ];
+
+    // A resuming endpoint was offline while another endpoint took over.
+    if (
+      message.resume &&
+      previousEntries.some((entry) => entry.peerId !== message.peerId)
+    ) {
+      return { error: ENDPOINT_REPLACED_ERROR };
+    }
+
+    const otherOwners = new Set<string>();
+    for (const other of this.joinedSockets()) {
+      const otherOwner = this.getSocketState(other).ownerUid;
+      if (other !== ws && otherOwner && otherOwner !== ownerUid) {
+        otherOwners.add(otherOwner);
+      }
+    }
+    for (const drop of pendingDrops) {
+      if (drop.ownerUid !== ownerUid) otherOwners.add(drop.ownerUid);
+    }
+    if (otherOwners.size >= ROOM_MEMBER_LIMIT)
+      return { error: ROOM_FULL_ERROR };
+
+    const priorEntries = [this.getSocketState(ws), ...previousEntries];
+    const priorSelves = priorEntries.filter(
+      (entry) => entry.peerId === message.peerId,
+    );
+    const evicted = Boolean(
+      message.resume &&
+      (!priorSelves.length ||
+        priorSelves.some((entry) => entry.evictionPending)),
+    );
+    const heldOrders = priorEntries.flatMap((entry) => entry.joinedAt ?? []);
+    const joinedAt = heldOrders.length
+      ? Math.min(...heldOrders)
+      : this.nextJoinOrder();
+    return { evicted, joinedAt };
+  }
+
   private async handleSilentSocketDrop(ws: WebSocket): Promise<void> {
     const { ownerUid, peerId, data, joinedAt, evictionPending } =
       this.getSocketState(ws);
@@ -418,47 +398,32 @@ export class SignalingRoom extends DurableObject<Env> {
     // Clear synchronously so a duplicate error/close callback cannot record
     // the drop twice and relay routing stops targeting the closed socket.
     this.clearSocketPresence(ws);
-
-    const { pendingDrops, expiredDrops } = await this.ctx.storage.transaction(
-      async (storage) => {
-        const {
-          departures,
-          pendingDrops: activeDrops,
-          departuresChanged,
-          expiredPeerIds,
-        } = await this.loadPrunedState(storage);
-        const prunedExpired = expiredPeerIds.length > 0;
-
-        const accountStillLive = this.joinedSockets().some(
-          (other) => this.getSocketState(other).ownerUid === ownerUid,
-        );
-        let nextDrops = activeDrops;
-        if (!accountStillLive) {
-          const drop: PendingDrop = {
-            ownerUid,
-            peerId,
-            ...(data !== undefined ? { data } : {}),
-            joinedAt: joinedAt ?? this.nextJoinOrder(),
-            expiresAt: Date.now() + DROP_GRACE_MS,
-            ...(evictionPending ? { evictionPending } : {}),
-          };
-          nextDrops = [
-            ...activeDrops.filter((entry) => entry.ownerUid !== ownerUid),
-            drop,
-          ];
-        }
-        await this.persistState(
-          storage,
-          departures,
-          nextDrops,
-          departuresChanged,
-          prunedExpired || !accountStillLive,
-        );
-        return { pendingDrops: nextDrops, expiredDrops: prunedExpired };
-      },
+    const accountStillLive = this.joinedSockets().some(
+      (other) => this.getSocketState(other).ownerUid === ownerUid,
     );
 
-    if (expiredDrops) this.broadcastPeers(pendingDrops);
+    const { pendingDrops, expiredPeerIds } = await this.updateDurableState(
+      (state) => {
+        if (accountStillLive) return;
+        const drop: PendingDrop = {
+          ownerUid,
+          peerId,
+          ...(data !== undefined ? { data } : {}),
+          joinedAt: joinedAt ?? this.nextJoinOrder(),
+          expiresAt: Date.now() + DROP_GRACE_MS,
+          ...(evictionPending ? { evictionPending } : {}),
+        };
+        return {
+          pendingDrops: [
+            ...state.pendingDrops.filter(
+              (entry) => entry.ownerUid !== ownerUid,
+            ),
+            drop,
+          ],
+        };
+      },
+    );
+    if (expiredPeerIds.length) this.broadcastPeers(pendingDrops);
   }
 
   private relay(
@@ -482,7 +447,7 @@ export class SignalingRoom extends DurableObject<Env> {
   }
 
   private async broadcastCurrentPeers(): Promise<void> {
-    const { pendingDrops } = await this.pruneDurableState();
+    const { pendingDrops } = await this.updateDurableState();
     this.broadcastPeers(pendingDrops);
   }
 
@@ -532,101 +497,58 @@ export class SignalingRoom extends DurableObject<Env> {
   /** Prunes expired drop-grace slots (broadcasting removals) and expired
    * departure replay records, even in rooms with no further socket traffic. */
   async alarm(): Promise<void> {
-    const { pendingDrops, expiredDrops } = await this.pruneDurableState();
-    if (expiredDrops) this.broadcastPeers(pendingDrops);
+    const { pendingDrops, expiredPeerIds } = await this.updateDurableState();
+    if (expiredPeerIds.length) this.broadcastPeers(pendingDrops);
   }
 
-  private async pruneDurableState(): Promise<{
-    departures: PeerId[];
-    pendingDrops: PendingDrop[];
-    expiredDrops: boolean;
-  }> {
+  /** The single read-modify-write path for durable state. Prunes expired
+   * entries, applies `update` (which returns only the parts it replaces),
+   * writes the keys whose contents changed, and points the shared alarm at the
+   * earliest remaining expiry. */
+  private updateDurableState(
+    update?: (state: DurableState) => Partial<DurableState> | undefined,
+  ): Promise<DurableState & { expiredPeerIds: PeerId[] }> {
     return this.ctx.storage.transaction(async (storage) => {
-      const { departures, pendingDrops, departuresChanged, expiredPeerIds } =
-        await this.loadPrunedState(storage);
-      const expiredDrops = expiredPeerIds.length > 0;
-      await this.persistState(
-        storage,
-        departures,
-        pendingDrops,
-        departuresChanged,
-        expiredDrops,
-      );
-      return {
-        departures: departures.map(([peerId]) => peerId),
-        pendingDrops,
-        expiredDrops,
+      const [storedDepartures = [], storedDrops = []] = await Promise.all([
+        storage.get<[PeerId, number][]>(DEPARTURES_KEY),
+        storage.get<PendingDrop[]>(PENDING_DROPS_KEY),
+      ]);
+      const now = Date.now();
+      const pruned: DurableState = {
+        departures: storedDepartures.filter(
+          ([, leftAt]) => leftAt > now - DEPARTURE_REPLAY_MS,
+        ),
+        pendingDrops: storedDrops.filter((drop) => drop.expiresAt > now),
       };
+      const expiredPeerIds = storedDrops
+        .filter((drop) => drop.expiresAt <= now)
+        .map((drop) => drop.peerId);
+      const next: DurableState = { ...pruned, ...update?.(pruned) };
+
+      const departuresChanged = await writeIfChanged(
+        storage,
+        DEPARTURES_KEY,
+        storedDepartures,
+        next.departures,
+      );
+      const dropsChanged = await writeIfChanged(
+        storage,
+        PENDING_DROPS_KEY,
+        storedDrops,
+        next.pendingDrops,
+      );
+      if (departuresChanged || dropsChanged) {
+        const nextAlarm = Math.min(
+          next.departures.length
+            ? next.departures[0][1] + DEPARTURE_REPLAY_MS
+            : Infinity,
+          ...next.pendingDrops.map((drop) => drop.expiresAt),
+        );
+        if (Number.isFinite(nextAlarm)) await storage.setAlarm(nextAlarm);
+        else await storage.deleteAlarm();
+      }
+      return { ...next, expiredPeerIds };
     });
-  }
-
-  private async loadPrunedState(storage: DurableObjectTransaction): Promise<{
-    departures: [PeerId, number][];
-    pendingDrops: PendingDrop[];
-    departuresChanged: boolean;
-    expiredPeerIds: PeerId[];
-  }> {
-    const [storedDepartures, storedDrops] = await Promise.all([
-      storage.get<[PeerId, number][]>(DEPARTURES_KEY),
-      storage.get<PendingDrop[]>(PENDING_DROPS_KEY),
-    ]);
-    const now = Date.now();
-    const rawDepartures = storedDepartures ?? [];
-    const departures = rawDepartures.filter(
-      ([, leftAt]) => leftAt > now - DEPARTURE_REPLAY_MS,
-    );
-    const rawDrops = storedDrops ?? [];
-    const pendingDrops: PendingDrop[] = [];
-    const expiredPeerIds: PeerId[] = [];
-    for (const drop of rawDrops) {
-      if (drop.expiresAt > now) pendingDrops.push(drop);
-      else expiredPeerIds.push(drop.peerId);
-    }
-    return {
-      departures,
-      pendingDrops,
-      departuresChanged: departures.length !== rawDepartures.length,
-      expiredPeerIds,
-    };
-  }
-
-  private async persistState(
-    storage: DurableObjectTransaction,
-    departures: [PeerId, number][],
-    pendingDrops: PendingDrop[],
-    departuresChanged: boolean,
-    dropsChanged: boolean,
-  ): Promise<void> {
-    if (!departuresChanged && !dropsChanged) return;
-    if (departuresChanged) {
-      if (departures.length) await storage.put(DEPARTURES_KEY, departures);
-      else await storage.delete(DEPARTURES_KEY);
-    }
-    if (dropsChanged) {
-      if (pendingDrops.length)
-        await storage.put(PENDING_DROPS_KEY, pendingDrops);
-      else await storage.delete(PENDING_DROPS_KEY);
-    }
-    await this.syncAlarm(storage, departures, pendingDrops);
-  }
-
-  private async syncAlarm(
-    storage: DurableObjectTransaction,
-    departures: [PeerId, number][],
-    pendingDrops: PendingDrop[],
-  ): Promise<void> {
-    const nextDeparture = departures.length
-      ? departures[0][1] + DEPARTURE_REPLAY_MS
-      : Infinity;
-    const nextDrop = pendingDrops.length
-      ? Math.min(...pendingDrops.map((drop) => drop.expiresAt))
-      : Infinity;
-    const nextAlarm = Math.min(nextDeparture, nextDrop);
-    if (Number.isFinite(nextAlarm)) {
-      await storage.setAlarm(nextAlarm);
-    } else {
-      await storage.deleteAlarm();
-    }
   }
 
   private findSocket(peerId: PeerId): WebSocket | undefined {
