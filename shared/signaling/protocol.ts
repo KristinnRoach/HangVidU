@@ -88,7 +88,7 @@ export type ClientMessage =
  * member without a `departed` entry as a silent drop.
  */
 export type ServerMessage =
-  | { t: 'joined'; peerId: PeerId; requestId?: string; evicted?: boolean }
+  | { t: 'joined'; peerId: PeerId; requestId?: string; evicted?: true }
   | { t: 'peers'; peers: PresenceMember[]; departed?: PeerId[] }
   | { t: 'relay'; from: PeerId; channel: RelayChannel; data: unknown }
   | { t: 'error'; message: string; requestId?: string };

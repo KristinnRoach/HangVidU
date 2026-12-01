@@ -17,7 +17,9 @@ export interface SignalingSocket {
   /** Drops queued sends, optionally only those matching `match`. */
   clearQueue(match?: (message: ClientMessage) => boolean): void;
   /** Pause flushing `sendQueue` (and queue subsequent `send()` calls) until
-   * `releaseQueue()` is called. Useful while waiting for a resume ack. */
+   * `releaseQueue()` is called. Useful while waiting for a resume ack. The hold
+   * lasts for the current connection only; `open` and `close` reset it, so call
+   * it after sending anything that must go out first. */
   holdQueue(): void;
   /** Resume sending and immediately flush `sendQueue` if the socket is open. */
   releaseQueue(): void;

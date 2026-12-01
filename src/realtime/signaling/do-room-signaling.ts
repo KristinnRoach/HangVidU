@@ -172,8 +172,10 @@ export function createDoRoomSignaling({
     }
   }
 
-  function handleResumeAck(evicted: boolean): void {
-    const buffered = pendingResumeMessages.splice(0);
+  function handleResumeAck(
+    evicted: boolean,
+    buffered: ServerMessage[] = pendingResumeMessages.splice(0),
+  ): void {
     awaitingResumeAck = false;
     clearResumeAckTimer();
 
@@ -258,8 +260,7 @@ export function createDoRoomSignaling({
           } else if (resumeAckOverdue) {
             resumeAckOverdue = false;
             if (message.evicted && lastPeers) {
-              pendingResumeMessages.push(lastPeers);
-              handleResumeAck(true);
+              handleResumeAck(true, [lastPeers]);
             }
           }
         }
@@ -348,6 +349,8 @@ export function createDoRoomSignaling({
   }
 
   function withdrawJoin(error: Error) {
+    // Release the resume hold first so `leave` goes out immediately instead of
+    // sitting queued behind an ack we are abandoning.
     if (awaitingResumeAck) resetResumeState(true);
     socket.send({ t: 'leave' });
     rejectJoin(error);
@@ -464,9 +467,9 @@ export function createDoRoomSignaling({
     },
 
     cleanupSignaling() {
-      if (awaitingResumeAck) resetResumeState(true);
-      if (registration) socket.send({ t: 'leave' });
-      rejectJoin(new Error('signaling closed'));
+      const error = new Error('signaling closed');
+      if (registration) withdrawJoin(error);
+      else rejectJoin(error);
       relaySubs.clear();
       peersHandlers.clear();
       socket.close();

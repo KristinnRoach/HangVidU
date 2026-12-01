@@ -191,10 +191,9 @@ export class SignalingRoom extends DurableObject<Env> {
             departures,
             pendingDrops,
             departuresChanged,
-            dropsChanged,
-            expiredDrops,
             expiredPeerIds,
           } = await this.loadPrunedState(storage);
+          const expiredDrops = expiredPeerIds.length > 0;
 
           // One endpoint per account: this join takes over the account's slot
           // and join order from its previous socket or drop-grace slot, whether
@@ -220,7 +219,7 @@ export class SignalingRoom extends DurableObject<Env> {
               departures,
               pendingDrops,
               departuresChanged,
-              dropsChanged,
+              expiredDrops,
             );
             return {
               error: ENDPOINT_REPLACED_ERROR,
@@ -245,7 +244,7 @@ export class SignalingRoom extends DurableObject<Env> {
               departures,
               pendingDrops,
               departuresChanged,
-              dropsChanged,
+              expiredDrops,
             );
             return {
               error: ROOM_FULL_ERROR,
@@ -254,33 +253,23 @@ export class SignalingRoom extends DurableObject<Env> {
             } as const;
           }
 
-          const wasPresent =
-            this.getSocketState(ws).peerId === message.peerId ||
-            previousLive.some(
-              (other) => this.getSocketState(other).peerId === message.peerId,
-            ) ||
-            previousDrops.some((drop) => drop.peerId === message.peerId);
-          const evictionUnconfirmed =
-            (this.getSocketState(ws).peerId === message.peerId &&
-              this.getSocketState(ws).evictionPending) ||
-            previousLive.some(
-              (other) =>
-                this.getSocketState(other).peerId === message.peerId &&
-                this.getSocketState(other).evictionPending,
-            ) ||
-            previousDrops.some(
-              (drop) => drop.peerId === message.peerId && drop.evictionPending,
-            );
-          const evicted = Boolean(
-            message.resume && (!wasPresent || evictionUnconfirmed),
-          );
-
-          const heldOrders = [
-            ...[ws, ...previousLive].flatMap(
-              (socket) => this.getSocketState(socket).joinedAt ?? [],
+          const priorEntries = [
+            ...[ws, ...previousLive].map((socket) =>
+              this.getSocketState(socket),
             ),
-            ...previousDrops.map((drop) => drop.joinedAt),
+            ...previousDrops,
           ];
+          const priorSelves = priorEntries.filter(
+            (entry) => entry.peerId === message.peerId,
+          );
+          const evicted = Boolean(
+            message.resume &&
+            (!priorSelves.length ||
+              priorSelves.some((entry) => entry.evictionPending)),
+          );
+          const heldOrders = priorEntries.flatMap(
+            (entry) => entry.joinedAt ?? [],
+          );
           const joinedAt = heldOrders.length
             ? Math.min(...heldOrders)
             : this.nextJoinOrder();
@@ -296,7 +285,7 @@ export class SignalingRoom extends DurableObject<Env> {
             nextDepartures,
             nextPendingDrops,
             departuresChanged || nextDepartures.length !== departures.length,
-            dropsChanged || nextPendingDrops.length !== pendingDrops.length,
+            expiredDrops || nextPendingDrops.length !== pendingDrops.length,
           );
 
           for (const other of previousLive) this.retire(other);
@@ -358,7 +347,7 @@ export class SignalingRoom extends DurableObject<Env> {
               departures,
               pendingDrops: activeDrops,
               departuresChanged,
-              dropsChanged,
+              expiredPeerIds,
             } = await this.loadPrunedState(storage);
             const nextDrops = peerId
               ? activeDrops.filter((drop) => drop.peerId !== peerId)
@@ -374,7 +363,8 @@ export class SignalingRoom extends DurableObject<Env> {
               nextDepartures,
               nextDrops,
               Boolean(peerId) || departuresChanged,
-              dropsChanged || nextDrops.length !== activeDrops.length,
+              expiredPeerIds.length > 0 ||
+                nextDrops.length !== activeDrops.length,
             );
             return { pendingDrops: nextDrops };
           },
@@ -393,8 +383,7 @@ export class SignalingRoom extends DurableObject<Env> {
           data: message.data,
           joinedAt,
         });
-        const { pendingDrops } = await this.pruneDurableState();
-        this.broadcastPeers(pendingDrops);
+        await this.broadcastCurrentPeers();
         return;
       }
       case 'relay':
@@ -436,9 +425,9 @@ export class SignalingRoom extends DurableObject<Env> {
           departures,
           pendingDrops: activeDrops,
           departuresChanged,
-          dropsChanged,
-          expiredDrops: prunedExpired,
+          expiredPeerIds,
         } = await this.loadPrunedState(storage);
+        const prunedExpired = expiredPeerIds.length > 0;
 
         const accountStillLive = this.joinedSockets().some(
           (other) => this.getSocketState(other).ownerUid === ownerUid,
@@ -463,7 +452,7 @@ export class SignalingRoom extends DurableObject<Env> {
           departures,
           nextDrops,
           departuresChanged,
-          dropsChanged || !accountStillLive,
+          prunedExpired || !accountStillLive,
         );
         return { pendingDrops: nextDrops, expiredDrops: prunedExpired };
       },
@@ -553,19 +542,15 @@ export class SignalingRoom extends DurableObject<Env> {
     expiredDrops: boolean;
   }> {
     return this.ctx.storage.transaction(async (storage) => {
-      const {
-        departures,
-        pendingDrops,
-        departuresChanged,
-        dropsChanged,
-        expiredDrops,
-      } = await this.loadPrunedState(storage);
+      const { departures, pendingDrops, departuresChanged, expiredPeerIds } =
+        await this.loadPrunedState(storage);
+      const expiredDrops = expiredPeerIds.length > 0;
       await this.persistState(
         storage,
         departures,
         pendingDrops,
         departuresChanged,
-        dropsChanged,
+        expiredDrops,
       );
       return {
         departures: departures.map(([peerId]) => peerId),
@@ -579,8 +564,6 @@ export class SignalingRoom extends DurableObject<Env> {
     departures: [PeerId, number][];
     pendingDrops: PendingDrop[];
     departuresChanged: boolean;
-    dropsChanged: boolean;
-    expiredDrops: boolean;
     expiredPeerIds: PeerId[];
   }> {
     const [storedDepartures, storedDrops] = await Promise.all([
@@ -599,13 +582,10 @@ export class SignalingRoom extends DurableObject<Env> {
       if (drop.expiresAt > now) pendingDrops.push(drop);
       else expiredPeerIds.push(drop.peerId);
     }
-    const expiredDrops = expiredPeerIds.length > 0;
     return {
       departures,
       pendingDrops,
       departuresChanged: departures.length !== rawDepartures.length,
-      dropsChanged: expiredDrops,
-      expiredDrops,
       expiredPeerIds,
     };
   }
