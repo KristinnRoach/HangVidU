@@ -174,9 +174,11 @@ export function retryLoggedInUserProfileLoad(): void {
   void loadLoggedInUserProfile().catch(logProfileLoadFailure);
 }
 
-// One hydration per signed-in user at a time: each hydration claims a handle
-// from its own earlier read, so an overlapping slower one could overwrite a
-// username the user saved after the faster one finished.
+// One hydration per login at a time: each hydration claims a handle from its
+// own earlier read, so an overlapping slower one could overwrite a username the
+// user saved after the faster one finished. A hydration stays current only
+// while it owns `profileLoad`; an account change releases the slot, so an
+// A -> B -> A switch can't revive the first A hydration.
 function loadLoggedInUserProfile(): Promise<LoggedInUserProfile | null> {
   const user = getAuthState().user as AuthUser | null;
   if (!user?.uid) {
@@ -186,20 +188,22 @@ function loadLoggedInUserProfile(): Promise<LoggedInUserProfile | null> {
   }
   if (profileLoad?.uid === user.uid) return profileLoad.promise;
 
-  const promise = hydrateLoggedInUserProfile(user)
+  const load = { uid: user.uid } as NonNullable<typeof profileLoad>;
+  const isCurrent = () => profileLoad === load && isCurrentAuthUser(user);
+  profileLoad = load;
+  load.promise = hydrateLoggedInUserProfile(user, isCurrent)
     .then((loaded) => {
       if (loaded) setProfileLoadFailedUid(null);
       return loaded;
     })
     .catch((error: unknown) => {
-      if (isCurrentAuthUser(user)) setProfileLoadFailedUid(user.uid);
+      if (isCurrent()) setProfileLoadFailedUid(user.uid);
       throw error;
     })
     .finally(() => {
-      if (profileLoad?.promise === promise) profileLoad = null;
+      if (profileLoad === load) profileLoad = null;
     });
-  profileLoad = { uid: user.uid, promise };
-  return promise;
+  return load.promise;
 }
 
 function isCurrentAuthUser(user: AuthUser) {
@@ -213,6 +217,7 @@ async function fetchOwnProfile(): Promise<UserProfile | null> {
 
 async function hydrateLoggedInUserProfile(
   user: AuthUser,
+  isCurrent: () => boolean,
 ): Promise<LoggedInUserProfile | null> {
   const seed = getAuthProviderProfileSeed() ?? {
     uid: user.uid,
@@ -227,7 +232,7 @@ async function hydrateLoggedInUserProfile(
   // The writes below hit /users/me/* using the *current* auth token, so a user
   // switch during any await would PUT this (old) user's seed onto the new user.
   // Re-check the session after each async boundary and bail if it moved on.
-  if (!isCurrentAuthUser(user)) return null;
+  if (!isCurrent()) return null;
 
   // D1 is the source of truth: only send provider seed fields when D1 lacks
   // them. Omitting already-stored fields avoids resending legacy >80-char
@@ -247,16 +252,20 @@ async function hydrateLoggedInUserProfile(
   if (!profile?.displayName && !profile?.photoURL) {
     await savePublicUserProfile(missingProfileSeed);
   }
-  if (!isCurrentAuthUser(user)) return null;
+  if (!isCurrent()) return null;
 
-  const { handle } = await ensureHandle(writeSeed, profile?.username);
-  if (!isCurrentAuthUser(user)) return null;
+  const { handle } = await ensureHandle(
+    writeSeed,
+    profile?.username,
+    isCurrent,
+  );
+  if (!isCurrent()) return null;
   if (user.email) {
     await syncLoggedInUserEmailLookup(writeSeed, missingProfileSeed, {
       username: handle,
     });
   }
-  if (!isCurrentAuthUser(user)) return null;
+  if (!isCurrent()) return null;
 
   profile = await fetchOwnProfile();
   const next: LoggedInUserProfile = {
@@ -271,7 +280,7 @@ async function hydrateLoggedInUserProfile(
     usernameEditable: !seed.username,
   };
   // Don't clobber a newer profile (or null) with this stale session's data.
-  if (!isCurrentAuthUser(user)) return null;
+  if (!isCurrent()) return null;
   setLoggedInUserProfile(next);
   return next;
 }
@@ -305,6 +314,7 @@ function setupLoggedInUserProfileSync() {
     }) => {
       const auth = payload?.state ?? getAuthState();
       const uid = auth?.isLoggedIn ? (auth.user?.uid ?? null) : null;
+      if (profileLoad && profileLoad.uid !== uid) profileLoad = null;
       if (!uid) {
         stopProfileWakeRetry();
         profileLoad = null;
@@ -442,23 +452,26 @@ function randomSuffix(): number {
   return 10 + (x % 90);
 }
 
-async function ensureHandle(user: UserLike, existingUsername?: string | null) {
+async function ensureHandle(
+  user: UserLike,
+  existingUsername: string | null | undefined,
+  isCurrent: () => boolean,
+) {
   if (!user?.uid) return { handle: null, assigned: false };
   if (existingUsername) return { handle: existingUsername, assigned: false };
 
   // Password accounts already have a signup username in their auth seed; seed
   // it directly into D1 instead of generating one from displayName.
-  // Claims PUT with the current session's token, so stop once the account
+  // Claims PUT with the current session's token, so stop once the login
   // changes; otherwise a retry would write this user's handle onto the next.
-  const stillCurrent = () => currentAuthUid() === user.uid;
   if (user.username) {
-    if (!stillCurrent()) return { handle: null, assigned: false };
+    if (!isCurrent()) return { handle: null, assigned: false };
     const saved = await claimUsername(user, user.username);
     return { handle: saved?.username ?? user.username, assigned: true };
   }
 
   for (let attempt = 0; attempt < 5; attempt++) {
-    if (!stillCurrent()) return { handle: null, assigned: false };
+    if (!isCurrent()) return { handle: null, assigned: false };
     const suffix = attempt === 0 ? '' : String(randomSuffix());
     try {
       const saved = await claimUsername(user, suggestHandle(user, suffix));
