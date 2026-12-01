@@ -2,7 +2,8 @@
 # Read-only production health checks.
 # Usage: check-production.sh [api|hosting|functions|rtdb]...  (default: all)
 # Env: STRICT_IPV4=1 makes the IPv4 hosting checks required; VERBOSE=1 shows
-# curl details for passing checks too.
+# curl details for passing checks too; CONNECT_TIMEOUT_SECONDS (8) and
+# MAX_TIME_SECONDS (15) set the hosting curl timeouts.
 
 set -u
 
@@ -14,6 +15,8 @@ PUSH_URL="${PUSH_URL:-https://europe-west1-vidu-aae11.cloudfunctions.net/sendCal
 RTDB_URL="${RTDB_URL:-https://vidu-aae11-default-rtdb.europe-west1.firebasedatabase.app/.json?shallow=true}"
 STRICT_IPV4="${STRICT_IPV4:-0}"
 VERBOSE="${VERBOSE:-0}"
+CONNECT_TIMEOUT_SECONDS="${CONNECT_TIMEOUT_SECONDS:-8}"
+MAX_TIME_SECONDS="${MAX_TIME_SECONDS:-15}"
 
 passed=0
 warned=0
@@ -60,7 +63,7 @@ hosting_check() {
   shift 2
   output="$(
     curl --silent --show-error --location --output /dev/null \
-      --connect-timeout 8 --max-time 15 \
+      --connect-timeout "$CONNECT_TIMEOUT_SECONDS" --max-time "$MAX_TIME_SECONDS" \
       --write-out "http=%{http_code} remote_ip=%{remote_ip} url=%{url_effective} time_total=%{time_total}" \
       "$@" 2>&1
   )"
