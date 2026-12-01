@@ -131,6 +131,15 @@ function getRequest() {
 const [loggedInUserProfile, setLoggedInUserProfile] =
   createSignal<LoggedInUserProfile | null>(null);
 let subscribedToAuth = false;
+let authSessionVersion = 0;
+let lastAuthUid: string | null = getAuthState().isLoggedIn
+  ? ((getAuthState().user as AuthUser | null)?.uid ?? null)
+  : null;
+let inFlightHydration: {
+  uid: string;
+  sessionVersion: number;
+  promise: Promise<LoggedInUserProfile | null>;
+} | null = null;
 
 function logProfileLoadFailure(error: unknown) {
   console.error(
@@ -148,20 +157,35 @@ export function getLoggedInUserProfile(): LoggedInUserProfile | null {
   return null;
 }
 
-// ponytail: no in-flight dedup — concurrent cache-miss loads may fire a few
-// redundant reads during the brief pre-populate window; the stale-write guard
-// in hydrate keeps the result correct. Add dedup only if those reads matter.
 async function loadLoggedInUserProfile(): Promise<LoggedInUserProfile | null> {
   const user = getAuthState().user as AuthUser | null;
   if (!user?.uid) {
     setLoggedInUserProfile(null);
     return null;
   }
-  return hydrateLoggedInUserProfile(user);
+  const sessionVersion = authSessionVersion;
+  if (
+    inFlightHydration?.uid === user.uid &&
+    inFlightHydration.sessionVersion === sessionVersion
+  ) {
+    return inFlightHydration.promise;
+  }
+  const entry = {
+    uid: user.uid,
+    sessionVersion,
+    promise: hydrateLoggedInUserProfile(user, sessionVersion).finally(() => {
+      if (inFlightHydration === entry) inFlightHydration = null;
+    }),
+  };
+  inFlightHydration = entry;
+  return entry.promise;
 }
 
-function isCurrentAuthUser(user: AuthUser) {
-  return (getAuthState().user as AuthUser | null)?.uid === user.uid;
+function isCurrentAuthSession(user: AuthUser, sessionVersion: number) {
+  return (
+    sessionVersion === authSessionVersion &&
+    (getAuthState().user as AuthUser | null)?.uid === user.uid
+  );
 }
 
 async function fetchOwnProfile(): Promise<UserProfile | null> {
@@ -171,6 +195,7 @@ async function fetchOwnProfile(): Promise<UserProfile | null> {
 
 async function hydrateLoggedInUserProfile(
   user: AuthUser,
+  sessionVersion: number,
 ): Promise<LoggedInUserProfile | null> {
   const seed = getAuthProviderProfileSeed() ?? {
     uid: user.uid,
@@ -185,7 +210,7 @@ async function hydrateLoggedInUserProfile(
   // The writes below hit /users/me/* using the *current* auth token, so a user
   // switch during any await would PUT this (old) user's seed onto the new user.
   // Re-check the session after each async boundary and bail if it moved on.
-  if (!isCurrentAuthUser(user)) return null;
+  if (!isCurrentAuthSession(user, sessionVersion)) return null;
 
   // D1 is the source of truth: only send provider seed fields when D1 lacks
   // them. Omitting already-stored fields avoids resending legacy >80-char
@@ -205,16 +230,20 @@ async function hydrateLoggedInUserProfile(
   if (!profile?.displayName && !profile?.photoURL) {
     await savePublicUserProfile(missingProfileSeed);
   }
-  if (!isCurrentAuthUser(user)) return null;
+  if (!isCurrentAuthSession(user, sessionVersion)) return null;
 
-  const { handle } = await ensureHandle(writeSeed, profile?.username);
-  if (!isCurrentAuthUser(user)) return null;
+  const { handle } = await ensureHandle(
+    writeSeed,
+    profile?.username,
+    sessionVersion,
+  );
+  if (!isCurrentAuthSession(user, sessionVersion)) return null;
   if (user.email) {
     await syncLoggedInUserEmailLookup(writeSeed, missingProfileSeed, {
       username: handle,
     });
   }
-  if (!isCurrentAuthUser(user)) return null;
+  if (!isCurrentAuthSession(user, sessionVersion)) return null;
 
   profile = await fetchOwnProfile();
   const next: LoggedInUserProfile = {
@@ -228,8 +257,8 @@ async function hydrateLoggedInUserProfile(
     // signup username, so editing their D1 username would diverge from sign-in.
     usernameEditable: !seed.username,
   };
-  // Don't clobber a newer profile (or null) with this stale session's data.
-  if (!isCurrentAuthUser(user)) return null;
+  // Don't clobber a newer session's profile (or null) with this stale data.
+  if (!isCurrentAuthSession(user, sessionVersion)) return null;
   setLoggedInUserProfile(next);
   return next;
 }
@@ -247,6 +276,11 @@ function setupLoggedInUserProfileSync() {
     }) => {
       const auth = payload?.state ?? getAuthState();
       const uid = auth?.isLoggedIn ? (auth.user?.uid ?? null) : null;
+      if (uid !== lastAuthUid) {
+        authSessionVersion += 1;
+        lastAuthUid = uid;
+        inFlightHydration = null;
+      }
       if (!uid) {
         setLoggedInUserProfile(null);
         return;
@@ -281,6 +315,7 @@ export async function updateOwnProfile(
 ): Promise<LoggedInUserProfile | null> {
   const user = getAuthState().user as AuthUser | null;
   if (!user?.uid) throw new Error('user required');
+  const sessionVersion = authSessionVersion;
 
   const current = loggedInUserProfile();
   const usernameEditable =
@@ -300,7 +335,7 @@ export async function updateOwnProfile(
   }
 
   const { profile } = await getRequest()('PUT', '/users/me/profile', body);
-  if (!isCurrentAuthUser(user)) return null;
+  if (!isCurrentAuthSession(user, sessionVersion)) return null;
 
   const saved = (profile as UserProfile | null) ?? null;
   const base =
@@ -324,9 +359,10 @@ export async function updateOwnProfile(
 export async function setDiscoverable(discoverable: boolean): Promise<boolean> {
   const user = getAuthState().user as AuthUser | null;
   if (!user?.uid) throw new Error('user required');
+  const sessionVersion = authSessionVersion;
 
   await getRequest()('PUT', '/users/me/discoverable', { discoverable });
-  if (isCurrentAuthUser(user)) {
+  if (isCurrentAuthSession(user, sessionVersion)) {
     setLoggedInUserProfile((prev) =>
       prev && prev.uid === user.uid ? { ...prev, discoverable } : prev,
     );
@@ -380,18 +416,28 @@ function randomSuffix(): number {
   return 10 + (x % 90);
 }
 
-async function ensureHandle(user: UserLike, existingUsername?: string | null) {
+async function ensureHandle(
+  user: AuthUser & UserLike,
+  existingUsername: string | null | undefined,
+  sessionVersion: number,
+) {
   if (!user?.uid) return { handle: null, assigned: false };
   if (existingUsername) return { handle: existingUsername, assigned: false };
 
   // Password accounts already have a signup username in their auth seed; seed
   // it directly into D1 instead of generating one from displayName.
   if (user.username) {
+    if (!isCurrentAuthSession(user, sessionVersion)) {
+      return { handle: null, assigned: false };
+    }
     const saved = await claimUsername(user, user.username);
     return { handle: saved?.username ?? user.username, assigned: true };
   }
 
   for (let attempt = 0; attempt < 5; attempt++) {
+    if (!isCurrentAuthSession(user, sessionVersion)) {
+      return { handle: null, assigned: false };
+    }
     const suffix = attempt === 0 ? '' : String(randomSuffix());
     try {
       const saved = await claimUsername(user, suggestHandle(user, suffix));

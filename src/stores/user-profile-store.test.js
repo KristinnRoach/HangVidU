@@ -233,6 +233,52 @@ describe('user-profile-store', () => {
     });
   });
 
+  it('deduplicates concurrent cache-miss hydrations for the same user', async () => {
+    mocks.authState.isLoggedIn = false;
+    const { getLoggedInUserProfile } = await import('./user-profile-store.js');
+
+    let resolveInitialRead;
+    mocks.workerRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveInitialRead = resolve;
+        }),
+    );
+    mocks.workerRequest.mockResolvedValue({
+      profile: {
+        displayName: 'A'.repeat(90),
+        photoURL: 'https://example.test/photo.jpg',
+        username: 'legacy_user',
+        discoverable: true,
+      },
+    });
+
+    mocks.authState.isLoggedIn = true;
+    getLoggedInUserProfile();
+    getLoggedInUserProfile();
+
+    const getCallsBeforeResolve = mocks.workerRequest.mock.calls.filter(
+      ([method, path]) => method === 'GET' && path === '/users/me/profile',
+    );
+    expect(getCallsBeforeResolve).toHaveLength(1);
+
+    resolveInitialRead({
+      profile: {
+        displayName: 'A'.repeat(90),
+        photoURL: 'https://example.test/photo.jpg',
+        username: 'legacy_user',
+        discoverable: true,
+      },
+    });
+    await flushAsync();
+
+    expect(mocks.register).toHaveBeenCalledWith(
+      expect.objectContaining({ displayName: null, photoURL: null }),
+      { username: null },
+    );
+    expect(getLoggedInUserProfile()?.displayName).toBe('A'.repeat(90));
+  });
+
   it('preserves a concurrent discoverable toggle when a slower profile save finishes', async () => {
     mocks.workerRequest.mockResolvedValue({
       profile: {
@@ -350,6 +396,138 @@ describe('user-profile-store', () => {
       username: 'alice_pw',
       usernameEditable: false,
     });
+  });
+
+  it('discards stale hydration after an A -> B -> A session switch', async () => {
+    mocks.authState.isLoggedIn = false;
+    const { getLoggedInUserProfile } = await import('./user-profile-store.js');
+
+    let resolveFirstSessionA;
+    mocks.workerRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveFirstSessionA = resolve;
+        }),
+    );
+
+    mocks.authState.isLoggedIn = true;
+    mocks.authState.user = { uid: 'user-1', email: null };
+    mocks.listeners.get('evt:auth:state:changed')?.({
+      state: { isLoggedIn: true, user: mocks.authState.user },
+    });
+
+    mocks.workerRequest.mockResolvedValue({
+      profile: {
+        displayName: 'Bob',
+        photoURL: null,
+        username: 'bob_2',
+        discoverable: true,
+      },
+    });
+    mocks.authState.user = { uid: 'user-2', email: null };
+    mocks.listeners.get('evt:auth:state:changed')?.({
+      state: { isLoggedIn: true, user: mocks.authState.user },
+    });
+    await flushAsync();
+    expect(getLoggedInUserProfile()?.displayName).toBe('Bob');
+
+    mocks.workerRequest.mockResolvedValue({
+      profile: {
+        displayName: 'Alice Fresh',
+        photoURL: null,
+        username: 'alice_fresh',
+        discoverable: false,
+      },
+    });
+    mocks.authState.user = { uid: 'user-1', email: null };
+    mocks.listeners.get('evt:auth:state:changed')?.({
+      state: { isLoggedIn: true, user: mocks.authState.user },
+    });
+    await flushAsync();
+    expect(getLoggedInUserProfile()?.displayName).toBe('Alice Fresh');
+
+    resolveFirstSessionA({
+      profile: {
+        displayName: 'Alice Stale',
+        photoURL: null,
+        username: 'alice_stale',
+        discoverable: true,
+      },
+    });
+    await flushAsync();
+
+    expect(getLoggedInUserProfile()).toMatchObject({
+      uid: 'user-1',
+      displayName: 'Alice Fresh',
+      username: 'alice_fresh',
+      discoverable: false,
+    });
+  });
+
+  it('stops retrying handle claims on 409 after the auth session changes', async () => {
+    mocks.authState.isLoggedIn = false;
+    const { getLoggedInUserProfile } = await import('./user-profile-store.js');
+
+    let rejectFirstClaim;
+    mocks.workerRequest
+      .mockResolvedValueOnce({
+        profile: {
+          displayName: 'Alice',
+          photoURL: null,
+          username: null,
+          discoverable: true,
+        },
+      })
+      .mockImplementationOnce(
+        () =>
+          new Promise((_, reject) => {
+            rejectFirstClaim = reject;
+          }),
+      );
+
+    mocks.authState.isLoggedIn = true;
+    mocks.authState.user = { uid: 'user-1', email: null };
+    mocks.providerSeed = {
+      uid: 'user-1',
+      displayName: 'Alice',
+      username: null,
+      email: null,
+      photoURL: null,
+    };
+    mocks.listeners.get('evt:auth:state:changed')?.({
+      state: { isLoggedIn: true, user: mocks.authState.user },
+    });
+    await flushAsync();
+
+    mocks.workerRequest.mockResolvedValue({
+      profile: {
+        displayName: 'Bob',
+        photoURL: null,
+        username: 'bob_2',
+        discoverable: true,
+      },
+    });
+    mocks.authState.user = { uid: 'user-2', email: null };
+    mocks.providerSeed = {
+      uid: 'user-2',
+      displayName: 'Bob',
+      username: null,
+      email: null,
+      photoURL: null,
+    };
+    mocks.listeners.get('evt:auth:state:changed')?.({
+      state: { isLoggedIn: true, user: mocks.authState.user },
+    });
+    await flushAsync();
+
+    rejectFirstClaim(Object.assign(new Error('conflict'), { status: 409 }));
+    await flushAsync();
+
+    const claimPuts = mocks.workerRequest.mock.calls.filter(
+      ([method, path]) => method === 'PUT' && path === '/users/me/profile',
+    );
+    expect(claimPuts).toHaveLength(1);
+    expect(getLoggedInUserProfile()?.username).toBe('bob_2');
   });
 
   it('updates own profile and discoverable state, ignoring stale responses after logout', async () => {
