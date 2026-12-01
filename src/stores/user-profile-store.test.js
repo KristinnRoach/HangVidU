@@ -106,10 +106,13 @@ describe('user-profile-store', () => {
   });
 
   it('uses an existing D1 profile instead of provider profile fields', async () => {
-    mocks.getUserProfile.mockResolvedValue({
-      displayName: 'Crystal Quicksand',
-      photoURL: null,
-      username: 'crystal_quicksand',
+    mocks.workerRequest.mockResolvedValue({
+      profile: {
+        displayName: 'Crystal Quicksand',
+        photoURL: null,
+        username: 'crystal_quicksand',
+        discoverable: false,
+      },
     });
 
     const { getLoggedInUserProfile } = await import('./user-profile-store.js');
@@ -134,26 +137,31 @@ describe('user-profile-store', () => {
       photoURL: null,
       username: 'crystal_quicksand',
       email: 'crystalquicksand@gmail.com',
-      discoverable: undefined,
+      discoverable: false,
+      usernameEditable: true,
     });
   });
 
   it('seeds provider profile fields only when D1 has no profile data', async () => {
-    mocks.getUserProfile
+    mocks.workerRequest
       .mockResolvedValueOnce({
-        displayName: null,
-        photoURL: null,
-        username: null,
+        profile: {
+          displayName: null,
+          photoURL: null,
+          username: null,
+          discoverable: true,
+        },
       })
       .mockResolvedValueOnce({
-        displayName: null,
-        photoURL: null,
-        username: null,
+        profile: { username: 'crystal_quicksand' },
       })
       .mockResolvedValueOnce({
-        displayName: 'Kristinn Roach',
-        photoURL: 'https://example.test/google-photo.jpg',
-        username: 'crystal_quicksand',
+        profile: {
+          displayName: 'Kristinn Roach',
+          photoURL: 'https://example.test/google-photo.jpg',
+          username: 'crystal_quicksand',
+          discoverable: true,
+        },
       });
 
     const { getLoggedInUserProfile } = await import('./user-profile-store.js');
@@ -168,5 +176,109 @@ describe('user-profile-store', () => {
       expect.objectContaining({ username: 'kristinn_roach' }),
     );
     expect(getLoggedInUserProfile()?.username).toBe('crystal_quicksand');
+  });
+
+  it('marks username read-only for password accounts and rejects username updates', async () => {
+    mocks.authState.user = { uid: 'pw-1', email: null };
+    mocks.providerSeed = {
+      uid: 'pw-1',
+      displayName: 'Alice',
+      username: 'alice_pw',
+      email: null,
+      photoURL: null,
+    };
+    mocks.workerRequest.mockResolvedValue({
+      profile: {
+        displayName: 'Alice',
+        photoURL: null,
+        username: 'alice_pw',
+        discoverable: true,
+      },
+    });
+
+    const { getLoggedInUserProfile, updateOwnProfile } =
+      await import('./user-profile-store.js');
+    getLoggedInUserProfile();
+    await flushAsync();
+
+    expect(getLoggedInUserProfile()?.usernameEditable).toBe(false);
+    await expect(updateOwnProfile({ username: 'other_name' })).rejects.toThrow(
+      'username_not_editable',
+    );
+  });
+
+  it('updates own profile and discoverable state, ignoring stale responses after logout', async () => {
+    mocks.workerRequest.mockResolvedValueOnce({
+      profile: {
+        displayName: 'Kristinn',
+        photoURL: null,
+        username: 'kristinn',
+        discoverable: true,
+      },
+    });
+    mocks.workerRequest.mockResolvedValueOnce({
+      profile: {
+        displayName: 'Kristinn',
+        photoURL: null,
+        username: 'kristinn',
+        discoverable: true,
+      },
+    });
+
+    const { getLoggedInUserProfile, updateOwnProfile, setDiscoverable } =
+      await import('./user-profile-store.js');
+    getLoggedInUserProfile();
+    await flushAsync();
+
+    mocks.workerRequest.mockResolvedValueOnce({
+      profile: {
+        displayName: 'Kristinn R',
+        photoURL: null,
+        username: 'kristinn_r',
+        discoverable: true,
+      },
+    });
+    await updateOwnProfile({
+      displayName: '  Kristinn R  ',
+      username: ' Kristinn_R ',
+    });
+    expect(mocks.workerRequest).toHaveBeenLastCalledWith(
+      'PUT',
+      '/users/me/profile',
+      { displayName: 'Kristinn R', username: 'kristinn_r' },
+    );
+    expect(getLoggedInUserProfile()).toMatchObject({
+      displayName: 'Kristinn R',
+      username: 'kristinn_r',
+    });
+
+    mocks.workerRequest.mockResolvedValueOnce({ ok: true });
+    await setDiscoverable(false);
+    expect(mocks.workerRequest).toHaveBeenLastCalledWith(
+      'PUT',
+      '/users/me/discoverable',
+      { discoverable: false },
+    );
+    expect(getLoggedInUserProfile()?.discoverable).toBe(false);
+
+    let resolveLateWrite;
+    mocks.workerRequest.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveLateWrite = resolve;
+        }),
+    );
+    const pending = updateOwnProfile({ displayName: 'Late Write' });
+    mocks.authState.user = { uid: 'user-2', email: 'other@example.com' };
+    resolveLateWrite({
+      profile: {
+        displayName: 'Late Write',
+        photoURL: null,
+        username: 'kristinn_r',
+        discoverable: false,
+      },
+    });
+    await expect(pending).resolves.toBeNull();
+    expect(getLoggedInUserProfile()?.displayName).toBe('Kristinn R');
   });
 });

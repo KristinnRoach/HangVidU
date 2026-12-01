@@ -60,7 +60,13 @@ export type LoggedInUserProfile = {
   photoURL: string | null;
   username: string | null;
   email: string | null;
-  discoverable?: boolean;
+  discoverable: boolean;
+  usernameEditable: boolean;
+};
+
+export type OwnProfilePatch = {
+  displayName?: string;
+  username?: string;
 };
 
 type ProfileRepo = {
@@ -155,6 +161,11 @@ function isCurrentAuthUser(user: AuthUser) {
   return (getAuthState().user as AuthUser | null)?.uid === user.uid;
 }
 
+async function fetchOwnProfile(): Promise<UserProfile | null> {
+  const { profile } = await getRequest()('GET', '/users/me/profile');
+  return (profile as UserProfile | null) ?? null;
+}
+
 async function hydrateLoggedInUserProfile(
   user: AuthUser,
 ): Promise<LoggedInUserProfile | null> {
@@ -165,7 +176,7 @@ async function hydrateLoggedInUserProfile(
     email: user.email,
     photoURL: null,
   };
-  let profile = await getUserProfileById(user.uid);
+  let profile = await fetchOwnProfile();
   // The writes below hit /users/me/* using the *current* auth token, so a user
   // switch during any await would PUT this (old) user's seed onto the new user.
   // Re-check the session after each async boundary and bail if it moved on.
@@ -186,20 +197,23 @@ async function hydrateLoggedInUserProfile(
   }
   if (!isCurrentAuthUser(user)) return null;
 
-  const { handle } = await ensureHandle(writeSeed);
+  const { handle } = await ensureHandle(writeSeed, profile?.username);
   if (!isCurrentAuthUser(user)) return null;
   if (user.email) {
     await syncLoggedInUserEmailLookup(writeSeed, { username: handle });
   }
 
-  profile = await getUserProfileById(user.uid);
-  const next = {
+  profile = await fetchOwnProfile();
+  const next: LoggedInUserProfile = {
     uid: user.uid,
     displayName: profile?.displayName ?? null,
     photoURL: profile?.photoURL ?? null,
     username: profile?.username ?? handle ?? null,
     email: user.email,
-    discoverable: profile?.discoverable,
+    discoverable: profile?.discoverable ?? true,
+    // Password accounts authenticate with a synthetic email derived from their
+    // signup username, so editing their D1 username would diverge from sign-in.
+    usernameEditable: !seed.username,
   };
   // Don't clobber a newer profile (or null) with this stale session's data.
   if (!isCurrentAuthUser(user)) return null;
@@ -239,7 +253,63 @@ export function savePublicUserProfile(user: UserLike) {
   return getProfileRepo().saveUserProfile(user);
 }
 
-export async function claimUsername(user: UserLike, username: string) {
+export async function updateOwnProfile(
+  patch: OwnProfilePatch,
+): Promise<LoggedInUserProfile | null> {
+  const user = getAuthState().user as AuthUser | null;
+  if (!user?.uid) throw new Error('user required');
+
+  const current = loggedInUserProfile();
+  const usernameEditable =
+    current?.uid === user.uid
+      ? current.usernameEditable
+      : !getAuthProviderProfileSeed()?.username;
+
+  const body: { displayName?: string; username?: string } = {};
+  if (patch.displayName !== undefined) {
+    body.displayName = patch.displayName.trim();
+  }
+  if (patch.username !== undefined) {
+    if (!usernameEditable) {
+      throw new Error('username_not_editable');
+    }
+    body.username = patch.username.trim().toLowerCase();
+  }
+
+  const { profile } = await getRequest()('PUT', '/users/me/profile', body);
+  if (!isCurrentAuthUser(user)) return null;
+
+  const saved = (profile as UserProfile | null) ?? null;
+  const base =
+    loggedInUserProfile()?.uid === user.uid ? loggedInUserProfile() : null;
+  const next: LoggedInUserProfile = {
+    uid: user.uid,
+    displayName:
+      saved?.displayName ?? body.displayName ?? base?.displayName ?? null,
+    photoURL: saved?.photoURL ?? base?.photoURL ?? null,
+    username: saved?.username ?? body.username ?? base?.username ?? null,
+    email: user.email,
+    discoverable: saved?.discoverable ?? base?.discoverable ?? true,
+    usernameEditable,
+  };
+  setLoggedInUserProfile(next);
+  return next;
+}
+
+export async function setDiscoverable(discoverable: boolean): Promise<boolean> {
+  const user = getAuthState().user as AuthUser | null;
+  if (!user?.uid) throw new Error('user required');
+
+  await getRequest()('PUT', '/users/me/discoverable', { discoverable });
+  if (isCurrentAuthUser(user)) {
+    setLoggedInUserProfile((prev) =>
+      prev && prev.uid === user.uid ? { ...prev, discoverable } : prev,
+    );
+  }
+  return discoverable;
+}
+
+async function claimUsername(user: UserLike, username: string) {
   if (!user?.uid) throw new Error('user required');
   const body: {
     displayName: string | null;
@@ -259,13 +329,10 @@ export async function claimUsername(user: UserLike, username: string) {
 /**
  * Derive a default handle from the user's display name / email / uid, normalized
  * to the handle charset (lowercase, 3–20 of [a-z0-9_]). `suffix` is appended for
- * collision retries. Shared by the login auto-assign and the claim prompt.
- * Romanizes first (Davíð → david) via the same util the worker's search
- * normalization uses, so generation and search agree on one rule.
- * @param {{ displayName?: string|null, email?: string|null, uid?: string }} user
- * @param {string} [suffix]
+ * collision retries. Shared by the login auto-assign and the worker's search
+ * normalization (romanizes first: Davíð → david).
  */
-export function suggestHandle(user: UserLike, suffix = '') {
+function suggestHandle(user: UserLike, suffix = '') {
   const source =
     user?.displayName || user?.email?.split('@')[0] || user?.uid || '';
   const base = convertToEnglishLetters(source)
@@ -281,8 +348,6 @@ export function suggestHandle(user: UserLike, suffix = '') {
  * No-op when one already exists (password accounts, returning users). Otherwise
  * derive a default and claim it, retrying with a random suffix on a soft
  * collision (409). Returns the resulting handle, or null if none could be set.
- * @param {{ uid?: string, displayName?: string|null, email?: string|null, photoURL?: string|null }} user
- * @returns {Promise<{ handle: string|null, assigned: boolean }>}
  */
 // Unbiased 10..99, via rejection sampling so we don't skew handle suffixes
 // (and to satisfy CodeQL's biased-crypto-random rule).
@@ -299,10 +364,9 @@ function randomSuffix(): number {
   return 10 + (x % 90);
 }
 
-export async function ensureHandle(user: UserLike) {
+async function ensureHandle(user: UserLike, existingUsername?: string | null) {
   if (!user?.uid) return { handle: null, assigned: false };
-  const profile = await getUserProfileById(user.uid);
-  if (profile?.username) return { handle: profile.username, assigned: false };
+  if (existingUsername) return { handle: existingUsername, assigned: false };
 
   for (let attempt = 0; attempt < 5; attempt++) {
     const suffix = attempt === 0 ? '' : String(randomSuffix());
