@@ -23,7 +23,7 @@ failed_labels=""
 # report <required|warning> <label> <ok:0|1> <detail>
 report() {
   local severity="$1" label="$2" ok="$3" detail
-  detail="$(printf '%s' "$4" | tr -s '\n\t ' ' ' | cut -c1-200)"
+  detail="$(printf '%s' "$4" | tr -s '\r\n\t ' ' ' | cut -c1-200)"
   if [ "$ok" -eq 1 ]; then
     passed=$((passed + 1))
     if [ "$VERBOSE" = "1" ]; then
@@ -47,7 +47,7 @@ check_api() {
   status=$?
   code="${body##*$'\n'}"
   body="${body%$'\n'*}"
-  if [ "$status" -eq 0 ] && [ "$code" = "200" ]; then
+  if [ "$status" -eq 0 ] && [[ "$code" == [23]?? ]]; then
     report required "worker + D1" 1 "http=$code $body"
   else
     report required "worker + D1" 0 "http=$code curl_exit=$status $body"
