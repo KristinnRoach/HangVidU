@@ -675,6 +675,7 @@ describe('CallHandshakeController', () => {
         roomId: 'room-1',
         peerId: expect.stringMatching(/^callee-id:/),
         dataChannel: true,
+        dataChannelOpenTimeoutMs: 0,
         iceRecovery: {},
         iceServersProvider: expect.any(Function),
       }),
@@ -1034,8 +1035,8 @@ describe('CallHandshakeController', () => {
 
       const options = p2p.join.mock.calls[0][0];
       vi.advanceTimersByTime(1_500);
-      options.onDataChannelOpen();
-      options.onDataChannelOpen();
+      options.onPeerConnection({ memberId: 'caller-id:1' });
+      options.onPeerConnection({ memberId: 'caller-id:1' });
       expect(mocks.metrics.distribution).toHaveBeenCalledOnce();
       expect(mocks.metrics.distribution).toHaveBeenCalledWith(
         'call.time_to_connected',
@@ -1070,8 +1071,10 @@ describe('CallHandshakeController', () => {
     controller.acceptIncoming();
     await flushPromises();
     const options = p2p.join.mock.calls[0][0];
+    const memberId = 'caller-id:12345678-aaaa-bbbb';
 
     options.onIceReconnecting({
+      memberId,
       attempt: 1,
       maxAttempts: 3,
       reason: 'disconnected',
@@ -1080,6 +1083,7 @@ describe('CallHandshakeController', () => {
     expect(warn).toHaveBeenCalledWith(
       {
         roomId: 'room-1',
+        leg: '12345678',
         attempt: 1,
         maxAttempts: 3,
         reason: 'disconnected',
@@ -1091,10 +1095,11 @@ describe('CallHandshakeController', () => {
       'call.ice_reconnect_attempt',
       1,
     );
-    options.onIceReconnected({ attempt: 1, durationMs: 1200 });
+    options.onIceReconnected({ memberId, attempt: 1, durationMs: 1200 });
     expect(mocks.metrics.count).toHaveBeenCalledWith('call.ice_reconnected', 1);
     expect(log).toHaveBeenCalledWith('[call] media connection recovered', {
       roomId: 'room-1',
+      leg: '12345678',
       attempt: 1,
       durationMs: 1200,
     });
@@ -1102,20 +1107,26 @@ describe('CallHandshakeController', () => {
       '[call] media connection recovered',
       {
         roomId: 'room-1',
+        leg: '12345678',
         attempt: 1,
         durationMs: 1200,
       },
     );
     options.onIceReconnectFailed({
+      memberId,
       attempts: 3,
       reason: 'failed',
-      error: new Error('Recovery timed out'),
+      error: Object.assign(new Error('Recovery timed out'), {
+        code: P2P_ERROR_CODES.CONNECTION_FAILED,
+      }),
     });
     expect(warn).toHaveBeenCalledWith(
       {
         roomId: 'room-1',
+        leg: '12345678',
         attempts: 3,
         reason: 'failed',
+        code: P2P_ERROR_CODES.CONNECTION_FAILED,
         message: 'Recovery timed out',
       },
       '[call] media connection recovery failed',
@@ -1125,6 +1136,9 @@ describe('CallHandshakeController', () => {
       expect.objectContaining({
         fingerprint: ['call-failure', 'ice-reconnect-failed', 'failed'],
       }),
+    );
+    expect(JSON.stringify([warn.mock.calls, log.mock.calls])).not.toContain(
+      'caller-id',
     );
     expect(p2p.dispose).not.toHaveBeenCalled();
     controller.cleanup();
@@ -1234,6 +1248,7 @@ describe('CallHandshakeController', () => {
       expect(warn).toHaveBeenCalledWith(
         {
           message: 'Peer.start: timed out after 20000ms',
+          code: P2P_ERROR_CODES.START_TIMEOUT,
           roomId: 'room-1',
           memberCount: 0,
           state: 'idle',
@@ -1738,7 +1753,7 @@ describe('CallHandshakeController', () => {
           respondedAt: Date.now(),
         });
 
-        joinOptions.onDataChannelOpen();
+        joinOptions.onPeerConnection({ memberId: 'callee-id:1' });
         vi.advanceTimersByTime(83_000);
         controller[endMethod]();
 

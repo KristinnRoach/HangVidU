@@ -117,11 +117,9 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
   // the API check above cannot detect without allocating a context.
   const [faceMaskBroken, setFaceMaskBroken] = createSignal(false);
   const faceMaskSupported = () => faceMaskApis && !faceMaskBroken();
-  // An open data channel alone does not mean media has arrived. True once the
-  // channel is open and both the local camera and remote media are live.
+  // True once both the local camera and at least one remote track are live.
   const [mediaFlowing, setMediaFlowing] = createSignal(false);
   createEffect(() => {
-    const channels = [...p2p.dataChannels().values()];
     const local = localStream();
     const remotes = p2p.remoteMemberStreams().map(({ stream }) => stream);
     const streams = [...(local ? [local] : []), ...remotes];
@@ -129,8 +127,7 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
       track.readyState === 'live' && track.enabled && !track.muted;
     const update = () =>
       setMediaFlowing(
-        channels.some((channel) => channel.readyState === 'open') &&
-          !!local?.getVideoTracks().some(live) &&
+        !!local?.getVideoTracks().some(live) &&
           remotes.some((stream) => stream.getTracks().some(live)),
       );
     let tracks: MediaStreamTrack[] = [];
@@ -152,19 +149,11 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
       stream.addEventListener('addtrack', observeTracks);
       stream.addEventListener('removetrack', observeTracks);
     }
-    for (const channel of channels) {
-      channel.addEventListener('open', update);
-      channel.addEventListener('close', update);
-    }
     onCleanup(() => {
       removeTracks();
       for (const stream of streams) {
         stream.removeEventListener('addtrack', observeTracks);
         stream.removeEventListener('removetrack', observeTracks);
-      }
-      for (const channel of channels) {
-        channel.removeEventListener('open', update);
-        channel.removeEventListener('close', update);
       }
     });
   });

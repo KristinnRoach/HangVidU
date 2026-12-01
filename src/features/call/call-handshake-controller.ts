@@ -304,6 +304,20 @@ function setCallRoomContext(roomId: string | undefined): void {
   else scope.removeAttribute('call.room');
 }
 
+/**
+ * Identifies one remote leg in logs without the UID: endpoint peer IDs are
+ * `uid:uuid` (see `endpointPeerId`), so this keeps a prefix of the per-call UUID.
+ */
+function legId(memberId: string | undefined): string | undefined {
+  const endpoint = memberId?.split(':')[1];
+  return endpoint ? endpoint.slice(0, 8) : undefined;
+}
+
+function errorCode(error: unknown): string | undefined {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' ? code : undefined;
+}
+
 export class CallHandshakeController {
   private readonly p2p: SolidP2PRoom;
   private readonly createSignaling: CreateRoomSignaling;
@@ -800,7 +814,11 @@ export class CallHandshakeController {
             .getVideoTracks()
             .some((track) => track.readyState === 'live' && track.enabled),
         },
+        // Negotiated so older clients still match the SDP, but nothing uses
+        // it: with no open timeout, an unopened channel can't fail a
+        // connected media leg.
         dataChannel: true,
+        dataChannelOpenTimeoutMs: 0,
         iceServersProvider: provideIceServers,
         iceRecovery: {},
         startTimeoutMs: START_TIMEOUT_MS,
@@ -808,11 +826,18 @@ export class CallHandshakeController {
         signal,
         onError: ({ error, memberId }) =>
           this.handleRoomError(error, roomId, memberId),
-        onIceReconnecting: ({ attempt, maxAttempts, reason, nextDelayMs }) => {
+        onIceReconnecting: ({
+          memberId,
+          attempt,
+          maxAttempts,
+          reason,
+          nextDelayMs,
+        }) => {
           metrics.count('call.ice_reconnect_attempt', 1);
           console.warn(
             {
               roomId,
+              leg: legId(memberId),
               attempt,
               maxAttempts,
               reason,
@@ -821,24 +846,24 @@ export class CallHandshakeController {
             '[call] media connection interrupted; recovering',
           );
         },
-        onIceReconnected: ({ attempt, durationMs }) => {
-          metrics.count('call.ice_reconnected', 1);
-          logger.info('[call] media connection recovered', {
-            roomId,
-            attempt,
-            durationMs,
-          });
-          console.log('[call] media connection recovered', {
-            roomId,
-            attempt,
-            durationMs,
-          });
-        },
-        onIceReconnectFailed: ({ attempts, reason, error }) => {
+        onIceReconnected: ({ memberId, attempt, durationMs }) => {
           const detail = {
             roomId,
+            leg: legId(memberId),
+            attempt,
+            durationMs,
+          };
+          metrics.count('call.ice_reconnected', 1);
+          logger.info('[call] media connection recovered', detail);
+          console.log('[call] media connection recovered', detail);
+        },
+        onIceReconnectFailed: ({ memberId, attempts, reason, error }) => {
+          const detail = {
+            roomId,
+            leg: legId(memberId),
             attempts,
             reason,
+            code: errorCode(error),
             message: error instanceof Error ? error.message : String(error),
           };
           console.warn(detail, '[call] media connection recovery failed');
@@ -848,7 +873,8 @@ export class CallHandshakeController {
           // A (re)join cancels any in-progress reconnect grace; the peer's back.
           if (autoExitOnEmpty) this.cancelReconnectGrace();
         },
-        onDataChannelOpen: () => {
+        // Fires once a member's peer connection is up (not on data-channel open).
+        onPeerConnection: () => {
           // A member that connects cancels a pending connect-failure exit.
           if (this.connectFailedTimeoutId != null) {
             this.clearConnectFailureTimeout();
@@ -1230,11 +1256,14 @@ export class CallHandshakeController {
     memberId?: string,
   ): void {
     const message = error instanceof Error ? error.message : String(error);
-    console.log('[call] room error', { message });
-    const code = (error as { code?: unknown } | null)?.code;
-    if (typeof code !== 'string' || !CONNECT_FAILURE_CODES.has(code)) return;
+    const code = errorCode(error);
+    const leg = legId(memberId);
+    console.log('[call] room error', { message, code, leg });
+    if (!code || !CONNECT_FAILURE_CODES.has(code)) return;
     const detail = {
       message,
+      code,
+      leg,
       roomId,
       memberCount: this.p2p.members().length,
       state: this.p2p.state(),

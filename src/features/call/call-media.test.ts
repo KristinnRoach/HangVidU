@@ -101,7 +101,6 @@ function createVideoDevice(deviceId: string, groupId: string): MediaDeviceInfo {
 function createTestCallMedia(p2p: {
   localStream: () => MediaStream | undefined;
   room: () => object | undefined;
-  dataChannels: () => Map<string, unknown>;
   remoteMemberStreams: () => { memberId?: string; stream: MediaStream }[];
   memberPresence?: () => unknown;
 }) {
@@ -172,7 +171,6 @@ describe('call media', () => {
         media = createTestCallMedia({
           localStream: () => currentRoom().localStream,
           room: currentRoom,
-          dataChannels: () => new Map(),
           remoteMemberStreams: () => [],
         });
       });
@@ -403,7 +401,6 @@ describe('call media', () => {
       createVideoDevice('camera-1', 'camera-1'),
     ]);
     const p2p = {
-      dataChannels: () => new Map(),
       remoteMemberStreams: () => [],
       localStream: () => undefined,
       room: () => undefined,
@@ -447,7 +444,6 @@ describe('call media', () => {
         ),
       };
       const p2p = {
-        dataChannels: () => new Map(),
         remoteMemberStreams: () => [],
         localStream: () => localStream,
         room: () => room,
@@ -599,7 +595,6 @@ describe('call media', () => {
       setLocalTrack: vi.fn(async () => {}),
     };
     const p2p = {
-      dataChannels: () => new Map(),
       remoteMemberStreams: () => [],
       localStream: () => localStream,
       room: () => room,
@@ -640,7 +635,6 @@ describe('call media', () => {
       setLocalTrack: vi.fn(async () => {}),
     };
     const p2p = {
-      dataChannels: () => new Map(),
       remoteMemberStreams: () => [],
       localStream: () => localStream,
       room: () => room,
@@ -677,7 +671,6 @@ describe('call media', () => {
       ),
     };
     const p2p = {
-      dataChannels: () => new Map(),
       remoteMemberStreams: () => [],
       localStream: () => localStream,
       room: () => room,
@@ -713,7 +706,6 @@ describe('call media', () => {
       ),
     };
     const p2p = {
-      dataChannels: () => new Map(),
       remoteMemberStreams: () => [],
       localStream: () => localStream,
       room: () => room,
@@ -755,7 +747,6 @@ describe('call media', () => {
       }),
     };
     const p2p = {
-      dataChannels: () => new Map(),
       remoteMemberStreams: () => [],
       localStream: () => localStream,
       room: () => room,
@@ -795,7 +786,6 @@ describe('call media', () => {
       }),
     };
     const p2p = {
-      dataChannels: () => new Map(),
       remoteMemberStreams: () => [],
       localStream: () => localStream,
       room: () => room,
@@ -837,7 +827,6 @@ describe('call media', () => {
       ),
     };
     const p2p = {
-      dataChannels: () => new Map(),
       remoteMemberStreams: () => [],
       localStream: () => localStream,
       room: () => room,
@@ -882,7 +871,6 @@ describe('face mask lifecycle', () => {
     });
   });
   function setup(
-    channelState: RTCDataChannelState = 'open',
     initialRemotes: {
       memberId: string;
       stream: MediaStream;
@@ -913,13 +901,11 @@ describe('face mask lifecycle', () => {
     };
     let media!: CallMedia;
     let dispose!: () => void;
-    const channel = { ...createEventSource(), readyState: channelState };
     createRoot((cleanup) => {
       dispose = cleanup;
       media = createTestCallMedia({
         localStream: () => stream,
         room: () => room,
-        dataChannels: () => new Map([['remote', channel]]),
         remoteMemberStreams: () =>
           remotes().map(({ memberId, stream }) => ({ memberId, stream })),
         memberPresence: () =>
@@ -933,7 +919,6 @@ describe('face mask lifecycle', () => {
       room,
       media,
       dispose,
-      channel,
       stream,
       tracks,
       setRemotes,
@@ -944,7 +929,7 @@ describe('face mask lifecycle', () => {
     'defaults to the remote capture source and handles %s',
     async (action) => {
       const remote = createTrack('video');
-      const { media, mask, room, dispose, setRemotes } = setup('open', [
+      const { media, mask, room, dispose, setRemotes } = setup([
         {
           memberId: 'remote',
           stream: createStream([remote]),
@@ -1001,7 +986,6 @@ describe('face mask lifecycle', () => {
     'does not select an ambiguous or unavailable remote camera: %j',
     ({ data }) => {
       const { media, dispose } = setup(
-        'open',
         data.map((data, index) => ({
           memberId: String(index),
           stream: createStream([createTrack('video')]),
@@ -1014,7 +998,7 @@ describe('face mask lifecycle', () => {
   );
 
   it('makes the mask available without loading libraries or replacing the camera', () => {
-    const { media, room, dispose } = setup('connecting');
+    const { media, room, dispose } = setup([]);
     expect(media.faceMaskSupported()).toBe(true);
     expect(maskMocks.preloadFaceMask).not.toHaveBeenCalled();
     expect(maskMocks.createFaceMask).not.toHaveBeenCalled();
@@ -1023,16 +1007,21 @@ describe('face mask lifecycle', () => {
     dispose();
   });
 
-  it('starts mask initialization only after the data channel opens', async () => {
-    const { media, room, dispose, channel } = setup('connecting');
+  it('starts mask initialization once remote media flows', async () => {
+    const { media, room, dispose, setRemotes } = setup([]);
     expect(media.mediaFlowing()).toBe(false);
     await toggleAndApply(media);
     expect(maskMocks.createFaceMask).not.toHaveBeenCalled();
     expect(maskMocks.preloadFaceMask).not.toHaveBeenCalled();
     expect(room.setLocalTrack).not.toHaveBeenCalled();
 
-    channel.readyState = 'open';
-    channel.dispatch('open');
+    setRemotes([
+      {
+        memberId: 'remote',
+        stream: createStream([createTrack('audio')]),
+        data: {},
+      },
+    ]);
     expect(media.mediaFlowing()).toBe(true);
     expect(maskMocks.preloadFaceMask).toHaveBeenCalledOnce();
     expect(maskMocks.createFaceMask).not.toHaveBeenCalled();
@@ -1042,7 +1031,7 @@ describe('face mask lifecycle', () => {
   });
 
   it('waits for remote media to arrive and unmute', () => {
-    const { media, dispose, setRemotes } = setup('open', []);
+    const { media, dispose, setRemotes } = setup([]);
     expect(media.mediaFlowing()).toBe(false);
     expect(maskMocks.preloadFaceMask).not.toHaveBeenCalled();
     const remote = createTrack('audio');
@@ -1065,12 +1054,16 @@ describe('face mask lifecycle', () => {
   });
 
   it('waits for a live local camera before preloading', () => {
-    const { media, channel, stream, tracks, camera, dispose } =
-      setup('connecting');
+    const { media, stream, tracks, camera, dispose, setRemotes } = setup([]);
     tracks.length = 0;
     stream.dispatch('removetrack');
-    channel.readyState = 'open';
-    channel.dispatch('open');
+    setRemotes([
+      {
+        memberId: 'remote',
+        stream: createStream([createTrack('audio')]),
+        data: {},
+      },
+    ]);
     expect(media.mediaFlowing()).toBe(false);
     expect(maskMocks.preloadFaceMask).not.toHaveBeenCalled();
     tracks.push(camera);
@@ -1215,7 +1208,7 @@ describe('face mask lifecycle', () => {
     'restarts a private preview when changing %s',
     async (change) => {
       const remote = createTrack('video');
-      const { media, mask, room, dispose } = setup('open', [
+      const { media, mask, room, dispose } = setup([
         {
           memberId: 'remote',
           stream: createStream([remote]),
@@ -1334,11 +1327,10 @@ describe('face mask lifecycle', () => {
     dispose();
   });
 
-  it('restores the camera after the data channel closes and blocks reactivation', async () => {
-    const { camera, mask, room, media, dispose, channel } = setup();
+  it('restores the camera after remote media stops and blocks reactivation', async () => {
+    const { camera, mask, room, media, dispose, setRemotes } = setup();
     await toggleAndApply(media);
-    channel.readyState = 'closed';
-    channel.dispatch('close');
+    setRemotes([]);
     expect(media.mediaFlowing()).toBe(false);
     await toggleAndApply(media);
     expect(room.setLocalTrack).toHaveBeenLastCalledWith(
