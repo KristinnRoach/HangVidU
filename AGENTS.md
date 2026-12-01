@@ -17,6 +17,7 @@ old documentation nor nearby legacy code is automatically the desired pattern.
 
 - Keep changes focused on the requested outcome. Reuse the nearest maintained pattern; add an abstraction only for a concrete need. Remove superseded code in the touched area, not unrelated systems.
 - Give state one owner. Expose named actions and read-only views; keep raw setters and persistence internals private. Derive values from their owner instead of keeping competing copies.
+- When a change repeats the same load/update/save or guard sequence in several places, give it one helper in that change rather than a follow-up.
 - Give asynchronous work an explicit lifetime (login, conversation, call, or component). Clean up resources and subscriptions, and reject stale results after that lifetime changes. Surface failures with a useful recovery path.
 - Prefer direct calls for actions and their results. Publish facts through `src/shared/events` when independent consumers react. Existing bus commands remain supported; do not add dispatch layers around ordinary function calls.
 - Use Solid and TypeScript for new application UI and logic. Follow existing file naming and public module entry points. Migrate JS only when it helps the change; do not reorganize folders just to match a preference.
