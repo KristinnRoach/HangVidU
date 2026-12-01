@@ -215,8 +215,8 @@ importers:
         specifier: ^0.1.5
         version: 0.1.5
       '@kidlib/p2p':
-        specifier: ^0.5.7
-        version: 0.5.7(solid-js@1.9.19)
+        specifier: ^0.6.0
+        version: 0.6.0(solid-js@1.9.19)
       '@kobalte/core':
         specifier: ^0.13.14
         version: 0.13.14(solid-js@1.9.19)
@@ -1936,8 +1936,8 @@ packages:
   '@kidlib/create-component@0.1.5':
     resolution: {integrity: sha512-viom5Q6hIMz13plwb6665OT+2N3OBLs+8T7dNT5G9+0UQFcCtOI0iFE0tq0PNf5nnkNsrhS/NkhkyFvclTbMKA==}
 
-  '@kidlib/p2p@0.5.7':
-    resolution: {integrity: sha512-vvh+NHzl6pI3/vXfF6xp0XNT5HLRrf6VljGPsj6GmXzJA52QEiKjsSpZaDClPjA3iOgVUuBXJt5doc+11Kk8GA==}
+  '@kidlib/p2p@0.6.0':
+    resolution: {integrity: sha512-5ZVYJGW5DNWok4FG5+e8nLFmiRAMe9QqEfUk7HToH0i5xw2m33XEfJjRVYap1d4YuGY9JFZKBFtY3W66k5BNnw==}
     peerDependencies:
       solid-js: '>=1.8.0'
     peerDependenciesMeta:
@@ -9171,7 +9171,7 @@ snapshots:
 
   '@kidlib/create-component@0.1.5': {}
 
-  '@kidlib/p2p@0.5.7(solid-js@1.9.19)':
+  '@kidlib/p2p@0.6.0(solid-js@1.9.19)':
     optionalDependencies:
       solid-js: 1.9.19
 
