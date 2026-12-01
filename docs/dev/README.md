@@ -33,7 +33,7 @@ required local credentials rather than copying production secrets into source.
 
 Git worktrees don't get these untracked files. Run `scripts/copy-local-files.sh`
 inside a worktree to copy env files, Worker dev vars, and `.certs/` from the main
-checkout; `vpr worktree <branch>` and T3 worktree creation run it automatically.
+checkout; `vpr worktree <branch>` runs it automatically.
 
 For production builds, copy the production template:
 
