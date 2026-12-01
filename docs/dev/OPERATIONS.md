@@ -23,6 +23,10 @@ Compat tests prepare Playwright browsers automatically. For other browser tests,
 - Source map upload and the deploy marker read `SENTRY_AUTH_TOKEN` from `.env.sentry-build-plugin` (gitignored). A missing token warns and skips instead of failing the deploy.
 - Only the `deploy:prod`, `deploy:fb`, `deploy:fb:skip-tests`, `deploy:all` and `deploy:all:skip-tests` scripts upload (they set `SENTRY_UPLOAD=true`); a plain build publishes nothing to Sentry.
 
+## Production checks
+
+`vpr check:prod` runs read-only checks against the Worker + D1, Hosting routing, the push Cloud Function and RTDB. It prints one `PASS`/`FAIL`/`WARN` line per check and ends with `Result: OK` or `Result: FAILED` (exit 1). `WARN` checks are `[warn-only]` and never fail the run. Run one area with `check:cf:api`, `check:fb:hosting`, `check:fb:functions` or `check:fb:rtdb`. `check:fb:hosting:strict` makes the IPv4 checks required; `VERBOSE=1` shows curl details for passing checks.
+
 ## Sentry
 
 - For issue checks, load credentials from `.env.sentry-issues.local`; never print the token.
