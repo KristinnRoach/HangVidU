@@ -259,6 +259,22 @@ describe('profile + directory', () => {
     await expect(tooLongName.json()).resolves.toEqual({
       error: 'display_name_too_long',
     });
+
+    const blankName = await req('PUT', '/users/me/profile', alice, {
+      displayName: '   ',
+    });
+    expect(blankName.status).toBe(400);
+    await expect(blankName.json()).resolves.toEqual({
+      error: 'display_name_required',
+    });
+
+    const blankHandle = await req('PUT', '/users/me/profile', alice, {
+      username: '   ',
+    });
+    expect(blankHandle.status).toBe(400);
+    await expect(blankHandle.json()).resolves.toEqual({
+      error: 'invalid_username',
+    });
   });
 
   it('ignores a client-sent emailHash and derives it from the verified token', async () => {

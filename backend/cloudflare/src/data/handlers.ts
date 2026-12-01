@@ -389,14 +389,22 @@ export async function handleDataRequest(
     }
     if (request.method === 'PUT') {
       const body = await readJson(request);
-      const displayName = str(body?.displayName);
-      if (displayName && displayName.length > DISPLAY_NAME_MAX_LENGTH) {
-        return json({ error: 'display_name_too_long' }, 400, cors);
+      let displayName: string | null = null;
+      if (typeof body?.displayName === 'string') {
+        displayName = body.displayName.trim();
+        if (!displayName) {
+          return json({ error: 'display_name_required' }, 400, cors);
+        }
+        if (displayName.length > DISPLAY_NAME_MAX_LENGTH) {
+          return json({ error: 'display_name_too_long' }, 400, cors);
+        }
       }
-      const rawUsername = str(body?.username);
-      const username = rawUsername ? rawUsername.toLowerCase() : null;
-      if (username && !USERNAME_RE.test(username)) {
-        return json({ error: 'invalid_username' }, 400, cors);
+      let username: string | null = null;
+      if (typeof body?.username === 'string') {
+        username = body.username.trim().toLowerCase();
+        if (!USERNAME_RE.test(username)) {
+          return json({ error: 'invalid_username' }, 400, cors);
+        }
       }
       if (username && (await isHandleTaken(env.DB, username, callerId))) {
         return json({ error: 'handle_taken' }, 409, cors);
