@@ -184,7 +184,9 @@ describe('ProfileSection', () => {
     const usernameInput = screen.getByLabelText('Username') as HTMLInputElement;
     expect(usernameInput.readOnly).toBe(true);
     expect(
-      screen.getByText('Used for sign-in and cannot be changed.'),
+      screen.getByText(
+        "Can't be changed for accounts that sign in with a username and password.",
+      ),
     ).toBeTruthy();
 
     fireEvent.input(screen.getByLabelText('Display name'), {
