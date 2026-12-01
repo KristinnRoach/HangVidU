@@ -130,6 +130,13 @@ function getRequest() {
 
 const [loggedInUserProfile, setLoggedInUserProfile] =
   createSignal<LoggedInUserProfile | null>(null);
+const [profileLoadFailedUid, setProfileLoadFailedUid] = createSignal<
+  string | null
+>(null);
+let profileLoad: {
+  uid: string;
+  promise: Promise<LoggedInUserProfile | null>;
+} | null = null;
 let subscribedToAuth = false;
 
 function logProfileLoadFailure(error: unknown) {
@@ -139,25 +146,57 @@ function logProfileLoadFailure(error: unknown) {
   );
 }
 
+function currentAuthUid() {
+  return (getAuthState().user as AuthUser | null)?.uid ?? null;
+}
+
 export function getLoggedInUserProfile(): LoggedInUserProfile | null {
-  const uid = (getAuthState().user as AuthUser | null)?.uid;
+  const uid = currentAuthUid();
   if (!uid) return null;
   const cached = loggedInUserProfile();
   if (cached && cached.uid === uid) return cached;
-  void loadLoggedInUserProfile().catch(logProfileLoadFailure);
+  // After a failure, wait for an explicit retry instead of reloading on every read.
+  if (profileLoadFailedUid() !== uid) {
+    void loadLoggedInUserProfile().catch(logProfileLoadFailure);
+  }
   return null;
 }
 
-// ponytail: no in-flight dedup — concurrent cache-miss loads may fire a few
-// redundant reads during the brief pre-populate window; the stale-write guard
-// in hydrate keeps the result correct. Add dedup only if those reads matter.
-async function loadLoggedInUserProfile(): Promise<LoggedInUserProfile | null> {
+export function hasLoggedInUserProfileLoadFailed(): boolean {
+  const uid = currentAuthUid();
+  return !!uid && profileLoadFailedUid() === uid;
+}
+
+export function retryLoggedInUserProfileLoad(): void {
+  setProfileLoadFailedUid(null);
+  void loadLoggedInUserProfile().catch(logProfileLoadFailure);
+}
+
+// One hydration per signed-in user at a time: each hydration claims a handle
+// from its own earlier read, so an overlapping slower one could overwrite a
+// username the user saved after the faster one finished.
+function loadLoggedInUserProfile(): Promise<LoggedInUserProfile | null> {
   const user = getAuthState().user as AuthUser | null;
   if (!user?.uid) {
     setLoggedInUserProfile(null);
-    return null;
+    return Promise.resolve(null);
   }
-  return hydrateLoggedInUserProfile(user);
+  if (profileLoad?.uid === user.uid) return profileLoad.promise;
+
+  const promise = hydrateLoggedInUserProfile(user)
+    .then((loaded) => {
+      if (loaded) setProfileLoadFailedUid(null);
+      return loaded;
+    })
+    .catch((error: unknown) => {
+      if (isCurrentAuthUser(user)) setProfileLoadFailedUid(user.uid);
+      throw error;
+    })
+    .finally(() => {
+      if (profileLoad?.promise === promise) profileLoad = null;
+    });
+  profileLoad = { uid: user.uid, promise };
+  return promise;
 }
 
 function isCurrentAuthUser(user: AuthUser) {

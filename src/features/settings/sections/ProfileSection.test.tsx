@@ -22,9 +22,11 @@ import type {
 } from '@stores/user-profile-store';
 
 const [profile, setProfile] = createSignal<LoggedInUserProfile | null>(null);
+const [loadFailed, setLoadFailed] = createSignal(false);
 const mocks = vi.hoisted(() => ({
   updateOwnProfile: vi.fn(),
   setDiscoverable: vi.fn(),
+  retryLoad: vi.fn(),
 }));
 
 vi.mock('@auth', () => ({
@@ -37,6 +39,8 @@ vi.mock('@auth', () => ({
 
 vi.mock('@stores/user-profile-store', () => ({
   getLoggedInUserProfile: () => profile(),
+  hasLoggedInUserProfileLoadFailed: () => loadFailed(),
+  retryLoggedInUserProfileLoad: () => mocks.retryLoad(),
   updateOwnProfile: (patch: OwnProfilePatch) => mocks.updateOwnProfile(patch),
   setDiscoverable: (value: boolean) => mocks.setDiscoverable(value),
 }));
@@ -61,8 +65,25 @@ describe('ProfileSection', () => {
     setLocale('en');
     vi.clearAllMocks();
     setProfile(null);
+    setLoadFailed(false);
   });
   afterEach(cleanup);
+
+  it('shows a localized spinner while loading and a retry after a failed load', () => {
+    setLocale('is');
+    render(() => <ProfileSection />);
+    expect(screen.getByRole('status').getAttribute('aria-label')).toBe(
+      'Hleður',
+    );
+
+    setLocale('en');
+    setLoadFailed(true);
+    expect(screen.getByRole('alert').textContent).toBe(
+      "Couldn't load your profile.",
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(mocks.retryLoad).toHaveBeenCalledTimes(1);
+  });
 
   it('saves valid display name and username changes and shows status feedback', async () => {
     seedProfile();

@@ -432,4 +432,54 @@ describe('user-profile-store', () => {
     };
     expect(getLoggedInUserProfile()?.displayName).toBe('Kristinn R');
   });
+
+  it('shares one in-flight load so overlapping reads claim a handle once', async () => {
+    mocks.workerRequest.mockImplementation(async (method) =>
+      method === 'GET'
+        ? { profile: { displayName: null, photoURL: null, username: null } }
+        : { profile: { username: 'kristinn_roach' } },
+    );
+
+    // Importing starts the startup load; this read is a concurrent cache miss.
+    const { getLoggedInUserProfile } = await import('./user-profile-store.js');
+    getLoggedInUserProfile();
+    await flushAsync();
+
+    const handleClaims = mocks.workerRequest.mock.calls.filter(
+      ([method, path, body]) =>
+        method === 'PUT' && path === '/users/me/profile' && body?.username,
+    );
+    expect(handleClaims).toHaveLength(1);
+  });
+
+  it('reports a failed load and reloads only on retry', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.workerRequest.mockRejectedValueOnce(new Error('network down'));
+
+    const {
+      getLoggedInUserProfile,
+      hasLoggedInUserProfileLoadFailed,
+      retryLoggedInUserProfileLoad,
+    } = await import('./user-profile-store.js');
+    await flushAsync();
+
+    expect(hasLoggedInUserProfileLoadFailed()).toBe(true);
+    expect(getLoggedInUserProfile()).toBeNull();
+    expect(mocks.workerRequest).toHaveBeenCalledTimes(1);
+
+    mocks.workerRequest.mockResolvedValue({
+      profile: {
+        displayName: 'Kristinn',
+        photoURL: null,
+        username: 'kristinn',
+      },
+    });
+    retryLoggedInUserProfileLoad();
+    expect(hasLoggedInUserProfileLoadFailed()).toBe(false);
+    await flushAsync();
+
+    expect(getLoggedInUserProfile()?.username).toBe('kristinn');
+    expect(hasLoggedInUserProfileLoadFailed()).toBe(false);
+    errorSpy.mockRestore();
+  });
 });
