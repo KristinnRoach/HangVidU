@@ -586,6 +586,7 @@ describe('SignalingRoom', () => {
     // Silent close enters drop grace without notifying peer-a.
     b.close();
     await b.closed;
+    await waitForPendingDrops(roomId);
     await evictDurableObject(stub);
 
     const watcher = await connect(roomId, 'watcher');
@@ -874,6 +875,7 @@ describe('SignalingRoom', () => {
     const beforeDrop = Date.now();
     b.close();
     await b.closed;
+    await waitForPendingDrops(roomId);
 
     await runInDurableObject(stub, async (_instance, state) => {
       const alarm = await state.storage.getAlarm();
