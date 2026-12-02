@@ -37,6 +37,10 @@ export function pwaPlugin(basePath = '/') {
       scope: basePath,
 
       display: 'standalone',
+      // An Android Ringer "Answer" (or any in-scope link) focuses the open app
+      // and hands it the URL via window.launchQueue instead of reloading it.
+      // SWNavigation.tsx falls back to a normal navigation for other URLs.
+      launch_handler: { client_mode: ['focus-existing', 'auto'] },
       theme_color: '#82b5ecff',
       background_color: '#1a1a1a',
 

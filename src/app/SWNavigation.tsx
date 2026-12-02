@@ -6,6 +6,17 @@ import {
   openDirectConversation,
 } from '../stores/conversation/conversation-store';
 import { publish } from '@shared/events/index.js';
+import {
+  NATIVE_RINGER_URL_PARAM,
+  markNativeRinger,
+} from '@shared/native-ringer-device';
+
+// Launch Handler API (Chromium only; not in TypeScript's DOM lib yet).
+type WindowWithLaunchQueue = Window & {
+  launchQueue?: {
+    setConsumer: (consumer: (params: { targetURL?: string }) => void) => void;
+  };
+};
 
 type Props = {
   queueLimit?: number;
@@ -109,26 +120,54 @@ export default function SWNavigation(props: Props = {}) {
     }),
   );
 
+  const routeUrl = (url: URL) => {
+    if (isCallUrl(url)) {
+      void dispatchUrl(url);
+      return;
+    }
+
+    if (!canOpenConversation()) {
+      pending.push(url);
+      if (pending.length > queueLimit) pending.shift();
+      return;
+    }
+
+    void dispatchUrl(url);
+  };
+
+  // With launch_handler focus-existing, a launch into the already-open app
+  // arrives here instead of reloading it. Links this component can't route
+  // (pairing, room links, ...) still navigate as before.
+  onMount(() => {
+    const launchQueue = (window as WindowWithLaunchQueue).launchQueue;
+    if (!launchQueue) return;
+    // The launch that loaded this page is handled from its URL already.
+    const loadedUrl = performance.getEntriesByType?.('navigation')[0]?.name;
+    launchQueue.setConsumer((params) => {
+      if (!params.targetURL || params.targetURL === loadedUrl) return;
+      const url = new URL(params.targetURL);
+      if (url.searchParams.get(NATIVE_RINGER_URL_PARAM) === '1') {
+        markNativeRinger();
+      }
+      if (
+        isCallUrl(url) ||
+        trimmedParam(url.searchParams, 'conversationId') ||
+        trimmedParam(url.searchParams, 'contact')
+      ) {
+        routeUrl(url);
+        return;
+      }
+      window.location.assign(url);
+    });
+  });
+
   onMount(() => {
     if (!('serviceWorker' in navigator)) return;
 
     const handler = (event: MessageEvent) => {
       const data = event.data || {};
       if (data.type !== 'NAVIGATE' || !data.path) return;
-      const url = new URL(data.path, window.location.origin);
-
-      if (isCallUrl(url)) {
-        void dispatchUrl(url);
-        return;
-      }
-
-      if (!canOpenConversation()) {
-        pending.push(url);
-        if (pending.length > queueLimit) pending.shift();
-        return;
-      }
-
-      void dispatchUrl(url);
+      routeUrl(new URL(data.path, window.location.origin));
     };
 
     navigator.serviceWorker.addEventListener('message', handler);
