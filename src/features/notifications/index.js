@@ -15,6 +15,7 @@ export { showEnableNotificationsPrompt } from './components/enable-notifications
 export { showPushUnsupportedNotification } from './components/push-unsupported-notification.js';
 export { createInviteNotification } from './components/invite-notification.js';
 export { NotificationsToggle } from './components/NotificationsToggle.jsx';
+export { NativeRingerPairingDialog } from './native-ringer-pairing/NativeRingerPairingDialog';
 
 /**
  * Registers app-level command handlers that project notifications into UI.

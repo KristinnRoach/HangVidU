@@ -12,6 +12,24 @@ const {
   handleRemovePushSubscription,
 } = require('./push-notifications/remove-push-subscription-handler');
 const {
+  handleRegisterNativePushToken,
+} = require('./push-notifications/register-native-push-token-handler');
+const {
+  handleRemoveNativePushToken,
+} = require('./push-notifications/remove-native-push-token-handler');
+const {
+  handleStartNativePushPairing,
+} = require('./push-notifications/start-native-push-pairing-handler');
+const {
+  handleGetNativePushPairingSession,
+} = require('./push-notifications/get-native-push-pairing-session-handler');
+const {
+  handleApproveNativePushPairing,
+} = require('./push-notifications/approve-native-push-pairing-handler');
+const {
+  handleDeclineNativeCall,
+} = require('./push-notifications/decline-native-call-handler');
+const {
   handleSendCallNotification,
 } = require('./push-notifications/send-call-notification-handler');
 const {
@@ -34,6 +52,54 @@ exports.removePushSubscription = onRequest(
     region: REGION,
   },
   handleRemovePushSubscription,
+);
+
+exports.registerNativePushToken = onRequest(
+  {
+    cors: true,
+    region: REGION,
+  },
+  handleRegisterNativePushToken,
+);
+
+exports.removeNativePushToken = onRequest(
+  {
+    cors: true,
+    region: REGION,
+  },
+  handleRemoveNativePushToken,
+);
+
+exports.declineNativeCall = onRequest(
+  {
+    cors: true,
+    region: REGION,
+  },
+  handleDeclineNativeCall,
+);
+
+exports.startNativePushPairing = onRequest(
+  {
+    cors: true,
+    region: REGION,
+  },
+  handleStartNativePushPairing,
+);
+
+exports.getNativePushPairingSession = onRequest(
+  {
+    cors: true,
+    region: REGION,
+  },
+  handleGetNativePushPairingSession,
+);
+
+exports.approveNativePushPairing = onRequest(
+  {
+    cors: true,
+    region: REGION,
+  },
+  handleApproveNativePushPairing,
 );
 
 exports.sendCallNotification = onRequest(

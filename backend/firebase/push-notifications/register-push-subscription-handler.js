@@ -56,6 +56,8 @@ function sanitizeDeviceInfo(deviceInfo) {
     userAgent: sanitizeString(deviceInfo.userAgent, MAX_USER_AGENT_LENGTH),
     language: sanitizeString(deviceInfo.language, MAX_LANGUAGE_LENGTH),
     origin: sanitizeString(deviceInfo.origin, MAX_ORIGIN_LENGTH),
+    // This browser's phone has the Android Ringer; see web-push-delivery.js.
+    nativeRinger: deviceInfo.nativeRinger === true ? true : undefined,
   };
 
   return Object.fromEntries(

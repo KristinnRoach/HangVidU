@@ -322,6 +322,34 @@ describe('CallHandshakeController', () => {
     }
   });
 
+  it.each([
+    ['accepted', 'acceptIncoming'],
+    ['declined', 'declineIncoming'],
+  ])(
+    'publishes handled (%s) when the callee acts on an incoming call',
+    (response, action) => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const controller = createController(createP2PMock());
+      const invite = {
+        callInviteId: CALL_INVITE_ID,
+        roomId: 'room-1',
+        callerId: 'caller-id',
+        calleeId: 'callee-id',
+        callerName: 'Caller',
+        expiresAt: Date.now() + 60_000,
+      };
+
+      controller.init();
+      mocks.incomingCallback?.({ type: 'invite', invite });
+      controller[action]();
+
+      expect(mocks.publish).toHaveBeenCalledWith('evt:call:invite:handled', {
+        call: expect.objectContaining({ callInviteId: CALL_INVITE_ID }),
+        response,
+      });
+    },
+  );
+
   it('logs when incoming acceptance cannot start without its service', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     const controller = createController(createP2PMock());

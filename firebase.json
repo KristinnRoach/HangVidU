@@ -75,7 +75,14 @@
   "functions": {
     "source": "backend/firebase",
     "runtime": "nodejs22",
-    "region": "europe-west1"
+    "region": "europe-west1",
+    "ignore": [
+      "node_modules",
+      ".git",
+      "firebase-debug.log",
+      "firebase-debug.*.log",
+      "tests"
+    ]
   },
   "emulators": {
     "auth": {

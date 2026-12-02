@@ -1,1 +1,2 @@
 TURN_KEY_API_TOKEN=replace-with-local-turn-api-token
+RINGER_DECLINE_KEY=replace-with-the-firebase-functions-RINGER_DECLINE_KEY

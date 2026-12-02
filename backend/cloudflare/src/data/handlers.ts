@@ -1,4 +1,8 @@
-import { authenticate, authenticateWebSocket } from '../auth';
+import {
+  authenticate,
+  authenticateRingerDecline,
+  authenticateWebSocket,
+} from '../auth';
 import { corsHeaders, isAllowedOrigin } from '../cors';
 import type { WorkerEnv } from '../types';
 import {
@@ -137,7 +141,10 @@ export async function handleDataRequest(
   }
 
   // Everything below requires authentication.
-  const identity = await authenticate(request, env);
+  const identity =
+    (url.pathname === '/calls/response' &&
+      authenticateRingerDecline(request, env)) ||
+    (await authenticate(request, env));
   if (!identity) return json({ error: 'unauthorized' }, 401, cors);
 
   if (request.method === 'POST' && url.pathname === '/turn-credentials') {
@@ -262,6 +269,9 @@ export async function handleDataRequest(
         responseType !== 'busy')
     ) {
       return json({ error: 'invalid response' }, 400, cors);
+    }
+    if (identity.ringerDecline && responseType !== 'rejected') {
+      return json({ error: 'forbidden' }, 403, cors);
     }
     const members = await getMembers(env.DB, conversationId);
     if (!members.some((member) => member.user_id === callerId)) {

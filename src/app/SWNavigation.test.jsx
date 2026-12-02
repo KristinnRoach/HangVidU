@@ -9,6 +9,7 @@ import {
 import { cleanup, render, waitFor } from '@solidjs/testing-library';
 import { createSignal } from 'solid-js';
 
+import { hasNativeRinger } from '@shared/native-ringer-device';
 import SWNavigation from './SWNavigation';
 
 const mocks = vi.hoisted(() => ({
@@ -234,5 +235,78 @@ describe('SWNavigation', () => {
     expect(mocks.openSelectedConversation).not.toHaveBeenCalled();
 
     unmount();
+  });
+  describe('launchQueue (launch_handler focus-existing)', () => {
+    let consumer;
+
+    beforeEach(() => {
+      consumer = null;
+      localStorage.clear();
+      window.launchQueue = {
+        setConsumer: vi.fn((fn) => {
+          consumer = fn;
+        }),
+      };
+    });
+
+    afterEach(() => {
+      delete window.launchQueue;
+    });
+
+    it('answers a Ringer launch into the open app without reloading', () => {
+      const { unmount } = render(() => <SWNavigation />);
+
+      consumer({
+        targetURL:
+          'http://localhost:3000/?call=1&conversationId=room-1&callInviteId=invite-1&callerId=caller-1&accept=1&ringer=1',
+      });
+
+      expect(mocks.publish).toHaveBeenCalledWith(
+        'evt:call:notification:opened',
+        expect.objectContaining({
+          callInviteId: 'invite-1',
+          roomId: 'room-1',
+          accept: true,
+        }),
+      );
+      expect(hasNativeRinger()).toBe(true);
+
+      unmount();
+    });
+
+    it('ignores the launch that loaded the page', () => {
+      performance.getEntriesByType = () => [
+        { name: 'http://localhost:3000/?call=1&conversationId=room-1' },
+      ];
+      const { unmount } = render(() => <SWNavigation />);
+      delete performance.getEntriesByType;
+
+      consumer({
+        targetURL: 'http://localhost:3000/?call=1&conversationId=room-1',
+      });
+
+      expect(mocks.publish).not.toHaveBeenCalled();
+
+      consumer({
+        targetURL: 'http://localhost:3000/?call=1&conversationId=room-1',
+      });
+
+      expect(mocks.publish).toHaveBeenCalledTimes(1);
+
+      unmount();
+    });
+
+    it('only focuses the open app on a plain app launch', () => {
+      const { unmount } = render(() => <SWNavigation />);
+
+      // jsdom only implements hash navigation, so a hash shows whether the
+      // launch navigated.
+      consumer({ targetURL: `${window.location.origin}/#launched` });
+
+      expect(window.location.hash).toBe('');
+      expect(mocks.publish).not.toHaveBeenCalled();
+
+      unmount();
+    });
   });
 });

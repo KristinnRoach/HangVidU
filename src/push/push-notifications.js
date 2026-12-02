@@ -1,5 +1,7 @@
 // Public app-facing push notifications facade.
 
+import { hasNativeRinger } from '@shared/native-ringer-device';
+
 import { callCloudFunction } from './cloud-functions.js';
 
 const PERMISSION_REQUEST_TIMEOUT_MS = 8000;
@@ -342,6 +344,32 @@ export class PushNotifications {
   }
 
   /**
+   * Stops this user's own Android Ringer devices ringing after the call was
+   * answered or declined here. The backend sends it over FCM only.
+   */
+  async sendCallHandled({ call, response }) {
+    if (!this.options.enableCallNotifications) {
+      return { ok: false, error: 'call-notifications-disabled' };
+    }
+
+    try {
+      const result = await callCloudFunction('sendCallNotification', {
+        targetUserId: call.calleeId,
+        callData: {
+          type: response === 'accepted' ? 'call_answered' : 'call_declined',
+          callInviteId: call.callInviteId,
+          roomId: call.roomId,
+          callerId: call.callerId,
+        },
+      });
+      return { ok: true, status: result.status, body: result.payload };
+    } catch (error) {
+      console.warn('[Push Notifications] Failed to send call handled:', error);
+      return { ok: false, status: error.status ?? null, error: error.message };
+    }
+  }
+
+  /**
    * Sends the missed-call follow-up for an existing call attempt.
    * Reuses the tracked notification identity when available so the
    * missed-call notification can replace the ringing notification.
@@ -670,6 +698,7 @@ export class PushNotifications {
         userAgent: navigator.userAgent,
         language: navigator.language,
         origin: window.location.origin,
+        nativeRinger: hasNativeRinger(),
       },
     });
   }

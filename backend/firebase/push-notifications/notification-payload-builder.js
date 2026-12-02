@@ -12,12 +12,24 @@ function buildPushTopic(notificationId) {
     .slice(0, 32);
 }
 
+// Sent by the callee's own client after answering or declining, so their
+// Android Ringer stops ringing. FCM-only: Web Push would show a notification.
+const RINGER_STOP_TYPES = new Set(['call_answered', 'call_declined']);
+
+function isRingerStopType(type) {
+  return RINGER_STOP_TYPES.has(type);
+}
+
 function resolveCallNotificationType(type) {
   if (!type) {
     return 'incoming_call';
   }
 
-  if (type === 'incoming_call' || type === 'missed_call') {
+  if (
+    type === 'incoming_call' ||
+    type === 'missed_call' ||
+    isRingerStopType(type)
+  ) {
     return type;
   }
 
@@ -35,6 +47,22 @@ function isIncomingCallType(type) {
  */
 function buildCallPayload(callData = {}) {
   const type = resolveCallNotificationType(callData.type);
+  if (isRingerStopType(type)) {
+    return {
+      title: '',
+      body: '',
+      data: {
+        type,
+        ...(callData.callInviteId
+          ? { callInviteId: callData.callInviteId }
+          : {}),
+        roomId: callData.roomId || '',
+        callerId: callData.callerId || '',
+        targetUserId: callData.targetUserId || '',
+        timestamp: Date.now().toString(),
+      },
+    };
+  }
   const notificationId =
     callData.notificationId ||
     `${callData.roomId || 'call'}-${Date.now()}-${Math.random()
@@ -91,4 +119,5 @@ module.exports = {
   buildMessagePayload,
   buildPushTopic,
   isIncomingCallType,
+  isRingerStopType,
 };
