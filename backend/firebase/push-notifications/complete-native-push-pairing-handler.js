@@ -70,7 +70,14 @@ function createCompleteNativePushPairingHandler({
         .ref(`nativePushPairingCodes/${codeHash}`)
         .transaction((current) => {
           claimed = null;
-          if (!current || typeof current !== 'object') {
+          if (current === null) {
+            // RTDB runs transaction callbacks with null first before fetching
+            // the server value; returning null (not undefined) lets it sync
+            // and retry with the real record while keeping claimed null if
+            // the node truly does not exist.
+            return null;
+          }
+          if (typeof current !== 'object') {
             return;
           }
           if (typeof current.uid !== 'string' || !current.uid) {

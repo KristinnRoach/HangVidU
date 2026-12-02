@@ -78,14 +78,23 @@ function createMockDb(initialState = {}) {
           }
         },
         async transaction(updateFn) {
-          const current = getAt(path);
-          const next = updateFn(
-            current == null ? null : structuredClone(current),
-          );
-          if (next === undefined) {
+          // Simulate Firebase Admin RTDB's cold-cache first pass: updateFn(null)
+          // runs locally before syncing with the server, and returning undefined
+          // aborts immediately without reading the stored node.
+          const firstPass = updateFn(null);
+          if (firstPass === undefined) {
             return { committed: false, snapshot: { val: () => getAt(path) } };
           }
-          setAt(path, next);
+          const current = getAt(path);
+          if (current == null) {
+            setAt(path, firstPass);
+            return { committed: true, snapshot: { val: () => getAt(path) } };
+          }
+          const retryPass = updateFn(structuredClone(current));
+          if (retryPass === undefined) {
+            return { committed: false, snapshot: { val: () => getAt(path) } };
+          }
+          setAt(path, retryPass);
           return { committed: true, snapshot: { val: () => getAt(path) } };
         },
       };
