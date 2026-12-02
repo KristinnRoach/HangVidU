@@ -34,6 +34,9 @@ const {
 const {
   getTokenId,
 } = require('../push-notifications/subscription-ownership-store');
+const {
+  createRegisterPushSubscriptionHandler,
+} = require('../push-notifications/register-push-subscription-handler');
 
 function createMockDb(initialState = {}) {
   const store = structuredClone(initialState);
@@ -981,5 +984,47 @@ describe('declineNativeCall handler', () => {
 
     assert.equal(res.statusCode, 401);
     assert.equal(called, false);
+  });
+});
+
+describe('registerPushSubscription handler', () => {
+  const subscription = {
+    endpoint: 'https://push.example.com/endpoint-1',
+    keys: { p256dh: 'p256dh-key', auth: 'auth-key' },
+  };
+  const register = async (initialState) => {
+    const db = createMockDb(initialState);
+    const handler = createRegisterPushSubscriptionHandler({
+      getDatabase: () => db,
+      verifyAuthHeader: async () => 'alice',
+    });
+    const res = createMockRes();
+    await handler(
+      {
+        method: 'POST',
+        body: { subscription, deviceInfo: { nativeRinger: true } },
+      },
+      res,
+    );
+    const [stored] = Object.values(db.store.users.alice.pushSubscriptions);
+    return { res, stored };
+  };
+
+  it('reports and keeps the Ringer mark while the user has a Ringer', async () => {
+    const { res, stored } = await register({
+      users: {
+        alice: { nativePushTokens: { 'token-1': { token: 'fcm-token' } } },
+      },
+    });
+
+    assert.equal(res.body.nativeRinger, true);
+    assert.equal(stored.deviceInfo.nativeRinger, true);
+  });
+
+  it('reports no Ringer and drops a stale mark when the user has none', async () => {
+    const { res, stored } = await register({});
+
+    assert.equal(res.body.nativeRinger, false);
+    assert.equal(stored.deviceInfo.nativeRinger, undefined);
   });
 });

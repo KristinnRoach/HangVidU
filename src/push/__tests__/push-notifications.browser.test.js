@@ -43,6 +43,8 @@ vi.mock('../../auth/auth-setup.js', () => ({
   logAuthError: vi.fn(),
 }));
 
+import { hasNativeRinger } from '@shared/native-ringer-device';
+
 import { PushNotifications } from '../push-notifications.js';
 
 describe('PushNotifications', () => {
@@ -172,6 +174,25 @@ describe('PushNotifications', () => {
     );
     expect(controller.isNotificationEnabled()).toBe(true);
   });
+
+  for (const [nativeRinger, expected] of [
+    [false, false],
+    [true, true],
+  ]) {
+    it(`${expected ? 'keeps' : 'clears'} the Ringer flag when registration reports nativeRinger: ${nativeRinger}`, async () => {
+      localStorage.setItem('hangvidu:native-ringer-device', '1');
+      fetch.mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: async () => ({ success: true, nativeRinger }),
+      });
+      await controller.initialize();
+      await controller.enable();
+
+      expect(hasNativeRinger()).toBe(expected);
+      localStorage.clear();
+    });
+  }
 
   it('requests permission and enables notifications when granted', async () => {
     globalThis.Notification.permission = 'default';

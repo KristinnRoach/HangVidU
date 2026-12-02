@@ -1,6 +1,9 @@
 // Public app-facing push notifications facade.
 
-import { hasNativeRinger } from '@shared/native-ringer-device';
+import {
+  clearNativeRinger,
+  hasNativeRinger,
+} from '@shared/native-ringer-device';
 
 import { callCloudFunction } from './cloud-functions.js';
 
@@ -691,7 +694,7 @@ export class PushNotifications {
   }
 
   async registerSubscription(subscription) {
-    return callCloudFunction('registerPushSubscription', {
+    const result = await callCloudFunction('registerPushSubscription', {
       subscription: subscription.toJSON(),
       deviceInfo: {
         platform: navigator.platform || 'unknown',
@@ -701,6 +704,8 @@ export class PushNotifications {
         nativeRinger: hasNativeRinger(),
       },
     });
+    if (result?.payload?.nativeRinger === false) clearNativeRinger();
+    return result;
   }
 
   async unregisterSubscription(subscription) {
