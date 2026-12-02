@@ -12,4 +12,5 @@ Push backend internals live under [push-notifications](./push-notifications/):
 - `subscription-ownership-store.js`: subscription/token keying and exclusive ownership updates
 - `web-push-delivery.js`: Web Push delivery fan-out and stale cleanup
 - `fcm-delivery.js`: FCM call delivery fan-out and stale token cleanup
+- `native-push-device-store.js`: self-contained native Android ringer pairing and scoped device-credential auth
 - `*-handler.js`: Firebase HTTP handler logic

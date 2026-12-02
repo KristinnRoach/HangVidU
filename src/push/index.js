@@ -15,6 +15,14 @@ export {
   initPushNotifications,
 } from './push-notifications.js';
 
+// Self-contained Android ringer pairing helper (optional companion app).
+export {
+  NATIVE_RINGER_DEEP_LINK_BASE,
+  NATIVE_RINGER_PAIR_PARAM,
+  buildNativeRingerPairUrl,
+  createNativeRingerPairingCode,
+} from './native-ringer-pairing';
+
 async function dismissAllNotifications() {
   try {
     await getPushNotifications()?.dismissAllNotifications?.();

@@ -8,6 +8,16 @@ const {
   createRemoveNativePushTokenHandler,
 } = require('../push-notifications/remove-native-push-token-handler');
 const {
+  createCreateNativePushPairingCodeHandler,
+} = require('../push-notifications/create-native-push-pairing-code-handler');
+const {
+  createCompleteNativePushPairingHandler,
+} = require('../push-notifications/complete-native-push-pairing-handler');
+const {
+  PAIRING_CODE_TTL_MS,
+  hashSecret,
+} = require('../push-notifications/native-push-device-store');
+const {
   buildAndroidCallConfig,
   buildFcmDataMap,
   createFcmCallSender,
@@ -66,6 +76,17 @@ function createMockDb(initialState = {}) {
             const fullPath = path ? `${path}/${key}` : key;
             setAt(fullPath, value);
           }
+        },
+        async transaction(updateFn) {
+          const current = getAt(path);
+          const next = updateFn(
+            current == null ? null : structuredClone(current),
+          );
+          if (next === undefined) {
+            return { committed: false, snapshot: { val: () => getAt(path) } };
+          }
+          setAt(path, next);
+          return { committed: true, snapshot: { val: () => getAt(path) } };
         },
       };
     },
@@ -471,5 +492,253 @@ describe('sendCallNotification handler fan-out', () => {
     await handler(baseReq, res);
     assert.equal(res.statusCode, 502);
     assert.equal(res.body.failureCount, 2);
+  });
+});
+
+describe('native ringer pairing & device auth', () => {
+  const pairingCode = 'a'.repeat(43);
+  const deviceId = '0123456789abcdef0123456789abcdef';
+  const deviceSecret = 's'.repeat(43);
+
+  it('creates a single-use hashed pairing code with 5-minute TTL', async () => {
+    const db = createMockDb();
+    const handler = createCreateNativePushPairingCodeHandler({
+      getDatabase: () => db,
+      verifyAuthHeader: async () => 'mom-uid',
+      generateCode: () => pairingCode,
+      now: () => 1700000000000,
+    });
+    const res = createMockRes();
+
+    await handler({ method: 'POST', body: {} }, res);
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body, {
+      code: pairingCode,
+      expiresAt: 1700000000000 + PAIRING_CODE_TTL_MS,
+    });
+
+    const codeHash = hashSecret(pairingCode);
+    assert.equal(db.store.nativePushPairingCodes[pairingCode], undefined);
+    assert.deepEqual(db.store.nativePushPairingCodes[codeHash], {
+      uid: 'mom-uid',
+      createdAt: 1700000000000,
+      expiresAt: 1700000000000 + PAIRING_CODE_TTL_MS,
+    });
+  });
+
+  it('completes pairing once, issues device credential, and rejects replay', async () => {
+    const token = 'fcm-token-paired-1';
+    const tokenId = getTokenId(token);
+    const codeHash = hashSecret(pairingCode);
+    const db = createMockDb({
+      nativePushPairingCodes: {
+        [codeHash]: {
+          uid: 'mom-uid',
+          createdAt: 1700000000000,
+          expiresAt: 1700000000000 + PAIRING_CODE_TTL_MS,
+        },
+      },
+    });
+    const handler = createCompleteNativePushPairingHandler({
+      getDatabase: () => db,
+      getAuth: () => ({
+        async getUser(uid) {
+          assert.equal(uid, 'mom-uid');
+          return { displayName: 'Mom', email: 'mom@example.com' };
+        },
+      }),
+      generateDeviceId: () => deviceId,
+      generateDeviceSecret: () => deviceSecret,
+      now: () => 1700000010000,
+    });
+
+    const firstRes = createMockRes();
+    await handler(
+      {
+        method: 'POST',
+        body: {
+          code: pairingCode,
+          token,
+          platform: 'android',
+          deviceInfo: { model: 'Pixel 7', osVersion: '14' },
+        },
+      },
+      firstRes,
+    );
+
+    assert.equal(firstRes.statusCode, 200);
+    assert.deepEqual(firstRes.body, {
+      success: true,
+      deviceId,
+      deviceSecret,
+      tokenId,
+      accountLabel: 'Mom',
+    });
+    assert.equal(db.store.nativePushPairingCodes[codeHash], undefined);
+    assert.equal(db.store.nativePushTokenOwners[tokenId], 'mom-uid');
+    assert.equal(
+      db.store.users['mom-uid'].nativePushTokens[tokenId].deviceId,
+      deviceId,
+    );
+    assert.equal(
+      db.store.nativePushDevices[deviceId].secretHash,
+      hashSecret(deviceSecret),
+    );
+
+    const replayRes = createMockRes();
+    await handler(
+      {
+        method: 'POST',
+        body: { code: pairingCode, token },
+      },
+      replayRes,
+    );
+    assert.equal(replayRes.statusCode, 401);
+  });
+
+  it('rejects expired pairing codes and cleans them up', async () => {
+    const codeHash = hashSecret(pairingCode);
+    const db = createMockDb({
+      nativePushPairingCodes: {
+        [codeHash]: {
+          uid: 'mom-uid',
+          createdAt: 1700000000000,
+          expiresAt: 1700000005000,
+        },
+      },
+    });
+    const handler = createCompleteNativePushPairingHandler({
+      getDatabase: () => db,
+      now: () => 1700000005000,
+    });
+
+    const res = createMockRes();
+    await handler(
+      {
+        method: 'POST',
+        body: { code: pairingCode, token: 'fcm-token-1' },
+      },
+      res,
+    );
+
+    assert.equal(res.statusCode, 401);
+    assert.equal(db.store.nativePushPairingCodes[codeHash], undefined);
+  });
+
+  it('rotates FCM token with Device auth and removes the previous token', async () => {
+    const oldToken = 'fcm-token-old';
+    const newToken = 'fcm-token-new';
+    const oldTokenId = getTokenId(oldToken);
+    const newTokenId = getTokenId(newToken);
+    const db = createMockDb({
+      nativePushDevices: {
+        [deviceId]: {
+          uid: 'mom-uid',
+          secretHash: hashSecret(deviceSecret),
+          tokenId: oldTokenId,
+        },
+      },
+      nativePushTokenOwners: {
+        [oldTokenId]: 'mom-uid',
+      },
+      users: {
+        'mom-uid': {
+          nativePushTokens: {
+            [oldTokenId]: { token: oldToken, deviceId },
+          },
+        },
+      },
+    });
+    const handler = createRegisterNativePushTokenHandler({
+      getDatabase: () => db,
+      verifyAuthHeader: async () => {
+        throw new Error('Bearer auth should not be used for Device header');
+      },
+      now: () => 1700000020000,
+    });
+
+    const badSecretRes = createMockRes();
+    await handler(
+      {
+        method: 'POST',
+        headers: { authorization: `Device ${deviceId}.${'x'.repeat(43)}` },
+        body: { token: newToken },
+      },
+      badSecretRes,
+    );
+    assert.equal(badSecretRes.statusCode, 401);
+
+    const okRes = createMockRes();
+    await handler(
+      {
+        method: 'POST',
+        headers: { authorization: `Device ${deviceId}.${deviceSecret}` },
+        body: { token: newToken, deviceInfo: { model: 'Pixel 7' } },
+      },
+      okRes,
+    );
+
+    assert.equal(okRes.statusCode, 200);
+    assert.deepEqual(okRes.body, { success: true, tokenId: newTokenId });
+    assert.equal(
+      db.store.users['mom-uid'].nativePushTokens[oldTokenId],
+      undefined,
+    );
+    assert.equal(db.store.nativePushTokenOwners[oldTokenId], undefined);
+    assert.equal(
+      db.store.users['mom-uid'].nativePushTokens[newTokenId].token,
+      newToken,
+    );
+    assert.equal(db.store.nativePushDevices[deviceId].tokenId, newTokenId);
+  });
+
+  it('unpairs a device with Device auth and removes both token and device record', async () => {
+    const token = 'fcm-token-paired-remove';
+    const tokenId = getTokenId(token);
+    const db = createMockDb({
+      nativePushDevices: {
+        [deviceId]: {
+          uid: 'mom-uid',
+          secretHash: hashSecret(deviceSecret),
+          tokenId,
+        },
+      },
+      nativePushTokenOwners: {
+        [tokenId]: 'mom-uid',
+      },
+      users: {
+        'mom-uid': {
+          nativePushTokens: {
+            [tokenId]: { token, deviceId },
+          },
+        },
+      },
+    });
+    const handler = createRemoveNativePushTokenHandler({
+      getDatabase: () => db,
+      verifyAuthHeader: async () => {
+        throw new Error('Bearer auth should not be used for Device header');
+      },
+    });
+
+    const res = createMockRes();
+    await handler(
+      {
+        method: 'POST',
+        headers: { authorization: `Device ${deviceId}.${deviceSecret}` },
+        body: {},
+      },
+      res,
+    );
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body, { success: true });
+    assert.equal(
+      db.store.users['mom-uid'].nativePushTokens[tokenId],
+      undefined,
+    );
+    assert.equal(db.store.nativePushTokenOwners[tokenId], undefined);
+    assert.equal(db.store.nativePushDevices[deviceId], undefined);
   });
 });

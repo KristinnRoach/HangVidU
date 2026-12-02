@@ -18,6 +18,12 @@ const {
   handleRemoveNativePushToken,
 } = require('./push-notifications/remove-native-push-token-handler');
 const {
+  handleCreateNativePushPairingCode,
+} = require('./push-notifications/create-native-push-pairing-code-handler');
+const {
+  handleCompleteNativePushPairing,
+} = require('./push-notifications/complete-native-push-pairing-handler');
+const {
   handleSendCallNotification,
 } = require('./push-notifications/send-call-notification-handler');
 const {
@@ -56,6 +62,22 @@ exports.removeNativePushToken = onRequest(
     region: REGION,
   },
   handleRemoveNativePushToken,
+);
+
+exports.createNativePushPairingCode = onRequest(
+  {
+    cors: true,
+    region: REGION,
+  },
+  handleCreateNativePushPairingCode,
+);
+
+exports.completeNativePushPairing = onRequest(
+  {
+    cors: true,
+    region: REGION,
+  },
+  handleCompleteNativePushPairing,
 );
 
 exports.sendCallNotification = onRequest(
