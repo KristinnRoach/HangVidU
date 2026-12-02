@@ -18,14 +18,14 @@ const {
   handleRemoveNativePushToken,
 } = require('./push-notifications/remove-native-push-token-handler');
 const {
-  handleCreateNativePushPairingCode,
-} = require('./push-notifications/create-native-push-pairing-code-handler');
+  handleStartNativePushPairing,
+} = require('./push-notifications/start-native-push-pairing-handler');
 const {
-  handleCompleteNativePushPairing,
-} = require('./push-notifications/complete-native-push-pairing-handler');
+  handleGetNativePushPairingSession,
+} = require('./push-notifications/get-native-push-pairing-session-handler');
 const {
-  handleGetNativePushPairingStatus,
-} = require('./push-notifications/get-native-push-pairing-status-handler');
+  handleApproveNativePushPairing,
+} = require('./push-notifications/approve-native-push-pairing-handler');
 const {
   handleSendCallNotification,
 } = require('./push-notifications/send-call-notification-handler');
@@ -67,28 +67,28 @@ exports.removeNativePushToken = onRequest(
   handleRemoveNativePushToken,
 );
 
-exports.createNativePushPairingCode = onRequest(
+exports.startNativePushPairing = onRequest(
   {
     cors: true,
     region: REGION,
   },
-  handleCreateNativePushPairingCode,
+  handleStartNativePushPairing,
 );
 
-exports.completeNativePushPairing = onRequest(
+exports.getNativePushPairingSession = onRequest(
   {
     cors: true,
     region: REGION,
   },
-  handleCompleteNativePushPairing,
+  handleGetNativePushPairingSession,
 );
 
-exports.getNativePushPairingStatus = onRequest(
+exports.approveNativePushPairing = onRequest(
   {
     cors: true,
     region: REGION,
   },
-  handleGetNativePushPairingStatus,
+  handleApproveNativePushPairing,
 );
 
 exports.sendCallNotification = onRequest(

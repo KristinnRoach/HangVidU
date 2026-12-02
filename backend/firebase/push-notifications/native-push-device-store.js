@@ -10,10 +10,11 @@ const {
 const MAX_TOKEN_LENGTH = 4096;
 const MAX_FIELD_LENGTH = 100;
 const ALLOWED_PLATFORMS = new Set(['android']);
-const PAIRING_CODE_TTL_MS = 5 * 60 * 1000;
+const PAIRING_SESSION_TTL_MS = 5 * 60 * 1000;
 const DEVICE_AUTH_PREFIX = 'Device ';
 const DEVICE_ID_PATTERN = /^[a-f0-9]{16,64}$/;
 const SECRET_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
+const SHA256_HEX_PATTERN = /^[a-f0-9]{64}$/;
 
 function createHttpError(statusCode, message) {
   const error = new Error(message);
@@ -47,13 +48,39 @@ function normalizeToken(value) {
   return trimmed;
 }
 
-function normalizePairingCode(value) {
+function normalizePairingSessionId(value) {
   if (typeof value !== 'string') {
     return null;
   }
 
   const trimmed = value.trim();
   if (!SECRET_PATTERN.test(trimmed)) {
+    return null;
+  }
+
+  return trimmed;
+}
+
+function normalizeDeviceId(value) {
+  if (typeof value !== 'string') {
+    return null;
+  }
+
+  const trimmed = value.trim().toLowerCase();
+  if (!DEVICE_ID_PATTERN.test(trimmed)) {
+    return null;
+  }
+
+  return trimmed;
+}
+
+function normalizeSecretHash(value) {
+  if (typeof value !== 'string') {
+    return null;
+  }
+
+  const trimmed = value.trim().toLowerCase();
+  if (!SHA256_HEX_PATTERN.test(trimmed)) {
     return null;
   }
 
@@ -98,15 +125,7 @@ function verifySecretHash(secret, expectedHash) {
   return crypto.timingSafeEqual(actual, expected);
 }
 
-function generatePairingCode() {
-  return crypto.randomBytes(32).toString('base64url');
-}
-
-function generateDeviceId() {
-  return crypto.randomBytes(16).toString('hex');
-}
-
-function generateDeviceSecret() {
+function generatePairingSessionId() {
   return crypto.randomBytes(32).toString('base64url');
 }
 
@@ -131,6 +150,19 @@ function parseDeviceAuthHeader(headerValue) {
   }
 
   return { deviceId, deviceSecret };
+}
+
+async function resolveAccountLabel(getAuthFn, uid) {
+  try {
+    const userRecord = await getAuthFn().getUser(uid);
+    return userRecord?.displayName || userRecord?.email || null;
+  } catch (error) {
+    console.warn('[Push] Could not resolve account label for paired device:', {
+      uid,
+      message: error?.message,
+    });
+    return null;
+  }
 }
 
 /**
@@ -248,16 +280,17 @@ async function buildNativeTokenRegistrationUpdates(
 
 module.exports = {
   ALLOWED_PLATFORMS,
-  PAIRING_CODE_TTL_MS,
+  PAIRING_SESSION_TTL_MS,
   authenticateNativePushRequest,
   buildNativeTokenRegistrationUpdates,
   createHttpError,
-  generateDeviceId,
-  generateDeviceSecret,
-  generatePairingCode,
+  generatePairingSessionId,
   hashSecret,
-  normalizePairingCode,
+  normalizeDeviceId,
+  normalizePairingSessionId,
+  normalizeSecretHash,
   normalizeToken,
+  resolveAccountLabel,
   sanitizeDeviceInfo,
   verifySecretHash,
 };

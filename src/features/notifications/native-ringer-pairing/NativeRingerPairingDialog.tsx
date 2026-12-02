@@ -1,6 +1,6 @@
-// Self-contained pairing flow for the optional Android HangVidU Ringer app.
-// Stays completely inert unless opened with ?pairRinger=1. To remove this
-// integration cleanly, delete this folder, its export in
+// Self-contained 1-way pairing flow for the optional Android HangVidU Ringer
+// app. Stays completely inert unless opened with ?pairRinger=<sessionId>.
+// To remove cleanly, delete this folder, its export in
 // src/features/notifications/index.js, <NativeRingerPairingDialog /> in
 // src/App.tsx, and src/push/native-ringer-pairing.ts.
 
@@ -12,7 +12,7 @@ import {
   onCleanup,
   onMount,
 } from 'solid-js';
-import { CheckCircle2, Copy, ExternalLink } from 'lucide-solid';
+import { CheckCircle2 } from 'lucide-solid';
 
 import { useAuth } from '@auth';
 import Button from '@components/Button';
@@ -21,32 +21,34 @@ import { Spinner } from '@components/Spinner';
 import { showToast } from '@components/toast';
 import {
   NATIVE_RINGER_PAIR_PARAM,
-  buildNativeRingerPairUrl,
-  createNativeRingerPairingCode,
-  getNativeRingerPairingStatus,
+  NATIVE_RINGER_SESSION_PATTERN,
+  approveNativeRingerPairing,
+  getNativeRingerPairingSession,
 } from '@push';
 import { useI18n } from '@shared/i18n';
 
 type PairingState =
   | { status: 'idle' }
   | { status: 'loading' }
-  | { status: 'ready'; code: string; pairUrl: string; expiresAt: number }
+  | { status: 'ready'; deviceModel: string | null }
+  | { status: 'approving'; deviceModel: string | null }
   | { status: 'connected'; deviceModel: string | null }
   | { status: 'expired' }
-  | { status: 'error' };
+  | { status: 'error'; step: 'load' | 'approve'; deviceModel: string | null };
 
-function consumePairingRequestFromLocation(): boolean {
-  if (typeof window === 'undefined') return false;
+function consumePairingSessionFromLocation(): string | null {
+  if (typeof window === 'undefined') return null;
 
   const url = new URL(window.location.href);
-  if (url.searchParams.get(NATIVE_RINGER_PAIR_PARAM) !== '1') {
-    return false;
+  const rawSession = url.searchParams.get(NATIVE_RINGER_PAIR_PARAM)?.trim();
+  if (!rawSession || !NATIVE_RINGER_SESSION_PATTERN.test(rawSession)) {
+    return null;
   }
 
   url.searchParams.delete(NATIVE_RINGER_PAIR_PARAM);
   const nextPath = `${url.pathname}${url.search}${url.hash}`;
   window.history.replaceState(window.history.state, '', nextPath);
-  return true;
+  return rawSession;
 }
 
 export function NativeRingerPairingDialog() {
@@ -54,132 +56,151 @@ export function NativeRingerPairingDialog() {
   const { user, isAuthInitialized, isLoggedIn, isLoggingIn, isLoggingOut } =
     useAuth();
 
-  const [pending, setPending] = createSignal(false);
+  const [sessionId, setSessionId] = createSignal<string | null>(null);
   const [state, setState] = createSignal<PairingState>({ status: 'idle' });
 
   let signInPromptShown = false;
-  let handoffStarted = false;
-  let statusCheckInFlight = false;
   let requestSeq = 0;
-  let expiryTimer: ReturnType<typeof setTimeout> | null = null;
-
-  function clearExpiryTimer() {
-    if (expiryTimer !== null) {
-      clearTimeout(expiryTimer);
-      expiryTimer = null;
-    }
-  }
 
   function closeDialog() {
     requestSeq += 1;
-    handoffStarted = false;
-    statusCheckInFlight = false;
-    clearExpiryTimer();
-    setPending(false);
+    setSessionId(null);
     setState({ status: 'idle' });
   }
 
-  const activeUid = createMemo(() =>
-    pending() && isLoggedIn() && !isLoggingOut() ? (user()?.uid ?? null) : null,
-  );
-  const isDialogOpen = createMemo(() => activeUid() !== null);
-  const readyState = createMemo(() => {
-    const current = state();
-    return current.status === 'ready' ? current : null;
+  const activeSession = createMemo(() => {
+    const id = sessionId();
+    const uid = user()?.uid ?? null;
+    if (!id || !uid || !isLoggedIn() || isLoggingOut()) return null;
+    return { id, uid };
   });
-  const connectedState = createMemo(() => {
+  const isDialogOpen = createMemo(() => activeSession() !== null);
+
+  const dialogDescription = createMemo(() => {
     const current = state();
-    return current.status === 'connected' ? current : null;
+    if (
+      current.status === 'connected' ||
+      current.status === 'expired' ||
+      current.status === 'loading'
+    ) {
+      return undefined;
+    }
+    const model =
+      current.status === 'ready' ||
+      current.status === 'approving' ||
+      current.status === 'error'
+        ? current.deviceModel
+        : null;
+    return model
+      ? t('ringer.pairing.description_device', { device: model })
+      : t('ringer.pairing.description');
   });
+
   const connectedMessage = createMemo(() => {
-    const connected = connectedState();
-    if (!connected) return null;
-    return connected.deviceModel
-      ? t('ringer.pairing.connected_device', { device: connected.deviceModel })
+    const current = state();
+    if (current.status !== 'connected') return null;
+    return current.deviceModel
+      ? t('ringer.pairing.connected_device', { device: current.deviceModel })
       : t('ringer.pairing.connected');
   });
 
-  async function requestPairingCode(expectedUid: string) {
+  async function loadSession(id: string, expectedUid: string) {
     const seq = ++requestSeq;
-    handoffStarted = false;
-    statusCheckInFlight = false;
-    clearExpiryTimer();
     setState({ status: 'loading' });
 
     try {
-      const { code, expiresAt } = await createNativeRingerPairingCode();
-      if (seq !== requestSeq || activeUid() !== expectedUid) {
+      const session = await getNativeRingerPairingSession(id);
+      const active = activeSession();
+      if (
+        seq !== requestSeq ||
+        active?.id !== id ||
+        active?.uid !== expectedUid
+      ) {
         return;
       }
 
-      const remainingMs = expiresAt - Date.now();
-      if (remainingMs <= 0) {
+      if (session.status === 'expired') {
         setState({ status: 'expired' });
+        return;
+      }
+
+      setState({ status: 'ready', deviceModel: session.deviceModel });
+    } catch (error) {
+      console.error(
+        '[NativeRingerPairing] Failed to load pairing session:',
+        error,
+      );
+      const active = activeSession();
+      if (
+        seq !== requestSeq ||
+        active?.id !== id ||
+        active?.uid !== expectedUid
+      ) {
+        return;
+      }
+      setState({ status: 'error', step: 'load', deviceModel: null });
+    }
+  }
+
+  async function approveSession(deviceModel: string | null) {
+    const active = activeSession();
+    if (!active) return;
+
+    const seq = ++requestSeq;
+    setState({ status: 'approving', deviceModel });
+
+    try {
+      const result = await approveNativeRingerPairing(active.id);
+      const currentActive = activeSession();
+      if (
+        seq !== requestSeq ||
+        currentActive?.id !== active.id ||
+        currentActive?.uid !== active.uid
+      ) {
         return;
       }
 
       setState({
-        status: 'ready',
-        code,
-        pairUrl: buildNativeRingerPairUrl(code),
-        expiresAt,
+        status: 'connected',
+        deviceModel: result.deviceModel ?? deviceModel,
       });
-
-      expiryTimer = setTimeout(() => {
-        if (seq !== requestSeq || activeUid() !== expectedUid) return;
-        setState({ status: 'expired' });
-      }, remainingMs);
     } catch (error) {
       console.error(
-        '[NativeRingerPairing] Failed to create pairing code:',
+        '[NativeRingerPairing] Failed to approve pairing session:',
         error,
       );
-      if (seq !== requestSeq || activeUid() !== expectedUid) {
+      const currentActive = activeSession();
+      if (
+        seq !== requestSeq ||
+        currentActive?.id !== active.id ||
+        currentActive?.uid !== active.uid
+      ) {
         return;
       }
-      setState({ status: 'error' });
-    }
-  }
 
-  async function checkPairingStatus(
-    code: string,
-    expectedUid: string,
-    expectedSeq: number,
-  ) {
-    if (statusCheckInFlight) return;
-    statusCheckInFlight = true;
-    try {
-      const result = await getNativeRingerPairingStatus(code);
-      if (expectedSeq !== requestSeq || activeUid() !== expectedUid) {
+      const status = (error as { status?: number } | null)?.status;
+      if (status === 410 || status === 404) {
+        setState({ status: 'expired' });
         return;
       }
-      if (result.status === 'completed') {
-        clearExpiryTimer();
-        setState({ status: 'connected', deviceModel: result.deviceModel });
-      } else if (result.status === 'expired') {
-        clearExpiryTimer();
-        setState({ status: 'expired' });
-      }
-    } catch {
-      // Quietly keep the ready UI on transient network errors.
-    } finally {
-      statusCheckInFlight = false;
+
+      setState({ status: 'error', step: 'approve', deviceModel });
     }
   }
 
   onMount(() => {
-    if (consumePairingRequestFromLocation()) {
-      setPending(true);
+    const initialSessionId = consumePairingSessionFromLocation();
+    if (initialSessionId) {
+      setSessionId(initialSessionId);
     }
   });
 
   onCleanup(() => {
     requestSeq += 1;
-    clearExpiryTimer();
   });
 
   createEffect(() => {
-    if (!pending() || !isAuthInitialized()) return;
+    if (!sessionId() || !isAuthInitialized()) return;
 
     if (!isLoggedIn() && !isLoggingIn() && !signInPromptShown) {
       signInPromptShown = true;
@@ -188,72 +209,73 @@ export function NativeRingerPairingDialog() {
   });
 
   createEffect(() => {
-    const uid = activeUid();
-    if (!uid) {
+    const active = activeSession();
+    if (!active) {
       requestSeq += 1;
-      handoffStarted = false;
-      statusCheckInFlight = false;
-      clearExpiryTimer();
       setState({ status: 'idle' });
       return;
     }
 
-    void requestPairingCode(uid);
+    void loadSession(active.id, active.uid);
   });
 
-  createEffect(() => {
-    const ready = readyState();
-    const uid = activeUid();
-    if (!ready || !uid || typeof window === 'undefined') return;
+  function handleRetry() {
+    const active = activeSession();
+    const current = state();
+    if (!active || current.status !== 'error') return;
 
-    const seq = requestSeq;
-    const ac = new AbortController();
-    const checkOnReturn = () => {
-      if (!handoffStarted || document.visibilityState !== 'visible') return;
-      void checkPairingStatus(ready.code, uid, seq);
-    };
-
-    document.addEventListener('visibilitychange', checkOnReturn, {
-      signal: ac.signal,
-    });
-    window.addEventListener('focus', checkOnReturn, { signal: ac.signal });
-    onCleanup(() => ac.abort());
-  });
-
-  async function copyCode(code: string) {
-    handoffStarted = true;
-    try {
-      await navigator.clipboard.writeText(code);
-      showToast(t('ringer.pairing.copied'), { tone: 'success' });
-    } catch {
-      showToast(t('ringer.pairing.copy_failed'), { tone: 'error' });
+    if (current.step === 'approve') {
+      void approveSession(current.deviceModel);
+    } else {
+      void loadSession(active.id, active.uid);
     }
   }
 
-  function handleRetry() {
-    const uid = activeUid();
-    if (!uid) return;
-    void requestPairingCode(uid);
-  }
+  const isApproving = () => state().status === 'approving';
+  const canConnect = () => {
+    const status = state().status;
+    return status === 'ready' || status === 'approving';
+  };
+  const currentDeviceModel = () => {
+    const current = state();
+    return current.status === 'ready' || current.status === 'approving'
+      ? current.deviceModel
+      : null;
+  };
 
   return (
     <Show when={isDialogOpen()}>
       <Dialog
         open={isDialogOpen()}
         onOpenChange={(open) => {
-          if (!open) closeDialog();
+          if (!open && !isApproving()) closeDialog();
         }}
         title={t('ringer.pairing.title')}
-        description={
-          connectedState() ? undefined : t('ringer.pairing.description')
-        }
+        description={dialogDescription()}
         footer={
           <Show
-            when={connectedState()}
+            when={connectedMessage()}
             fallback={
-              <Button variant='ghost' onClick={closeDialog}>
-                {t('shared.close')}
-              </Button>
+              <>
+                <Button
+                  variant='ghost'
+                  disabled={isApproving()}
+                  onClick={closeDialog}
+                >
+                  {t('shared.close')}
+                </Button>
+                <Show when={canConnect()}>
+                  <Button
+                    variant='primary'
+                    loading={isApproving()}
+                    onClick={() => void approveSession(currentDeviceModel())}
+                  >
+                    {isApproving()
+                      ? t('ringer.pairing.connecting')
+                      : t('ringer.pairing.connect')}
+                  </Button>
+                </Show>
+              </>
             }
           >
             <Button variant='primary' onClick={closeDialog}>
@@ -267,37 +289,6 @@ export function NativeRingerPairingDialog() {
             <Spinner size='1.25rem' label={t('ringer.pairing.preparing')} />
             <span>{t('ringer.pairing.preparing')}</span>
           </div>
-        </Show>
-
-        <Show when={readyState()}>
-          {(ready) => (
-            <div class='flex flex-col gap-3'>
-              {/* Native <a> preserves synchronous user activation so Chrome and
-                  installed PWAs allow launching the hangviduringer:// deep link. */}
-              <a
-                href={ready().pairUrl}
-                onClick={() => {
-                  handoffStarted = true;
-                }}
-                class='inline-flex items-center justify-center gap-2 rounded-md bg-primary px-4 py-2.5 text-center text-sm font-medium text-white no-underline transition-colors motion-reduce:transition-none hover:bg-primary-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary'
-              >
-                <ExternalLink size={16} aria-hidden='true' />
-                {t('ringer.pairing.open_app')}
-              </a>
-              <p class='m-0 text-xs text-text-secondary'>
-                {t('ringer.pairing.fallback_hint')}
-              </p>
-              <div class='flex justify-start'>
-                <Button
-                  variant='secondary'
-                  onClick={() => void copyCode(ready().code)}
-                >
-                  <Copy size={14} aria-hidden='true' />
-                  {t('ringer.pairing.copy_code')}
-                </Button>
-              </div>
-            </div>
-          )}
         </Show>
 
         <Show when={connectedMessage()}>
@@ -314,16 +305,9 @@ export function NativeRingerPairingDialog() {
         </Show>
 
         <Show when={state().status === 'expired'}>
-          <div class='flex flex-col gap-3'>
-            <p class='m-0 text-sm text-text-secondary'>
-              {t('ringer.pairing.expired')}
-            </p>
-            <div>
-              <Button variant='primary' onClick={handleRetry}>
-                {t('ringer.pairing.new_link')}
-              </Button>
-            </div>
-          </div>
+          <p class='m-0 text-sm text-text-secondary'>
+            {t('ringer.pairing.expired')}
+          </p>
         </Show>
 
         <Show when={state().status === 'error'}>

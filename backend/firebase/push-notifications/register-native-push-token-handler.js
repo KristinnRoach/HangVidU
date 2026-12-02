@@ -1,3 +1,4 @@
+const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
 
 const { verifyAuthHeader } = require('./auth');
@@ -6,11 +7,13 @@ const {
   authenticateNativePushRequest,
   buildNativeTokenRegistrationUpdates,
   normalizeToken,
+  resolveAccountLabel,
 } = require('./native-push-device-store');
 const { maskSubscriptionKey } = require('./subscription-ownership-store');
 
 function createRegisterNativePushTokenHandler({
   getDatabase: getDb = getDatabase,
+  getAuth: getAuthFn = getAuth,
   verifyAuthHeader: verifyAuth = verifyAuthHeader,
   now: getNow = Date.now,
 } = {}) {
@@ -56,6 +59,11 @@ function createRegisterNativePushTokenHandler({
           claimedByUserId: auth.uid,
           removedFromUserIds,
         });
+      }
+
+      if (auth.authType === 'device') {
+        const accountLabel = await resolveAccountLabel(getAuthFn, auth.uid);
+        return res.json({ success: true, tokenId, accountLabel });
       }
 
       return res.json({ success: true, tokenId });
