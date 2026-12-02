@@ -21,6 +21,7 @@ export {
   NATIVE_RINGER_PAIR_PARAM,
   buildNativeRingerPairUrl,
   createNativeRingerPairingCode,
+  getNativeRingerPairingStatus,
 } from './native-ringer-pairing';
 
 async function dismissAllNotifications() {

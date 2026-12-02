@@ -13,6 +13,11 @@ export interface NativeRingerPairingCode {
   expiresAt: number;
 }
 
+export interface NativeRingerPairingStatus {
+  status: 'pending' | 'completed' | 'expired';
+  deviceModel: string | null;
+}
+
 export async function createNativeRingerPairingCode(): Promise<NativeRingerPairingCode> {
   const { payload } = await callCloudFunction(
     'createNativePushPairingCode',
@@ -30,6 +35,28 @@ export async function createNativeRingerPairingCode(): Promise<NativeRingerPairi
   }
 
   return { code, expiresAt };
+}
+
+export async function getNativeRingerPairingStatus(
+  code: string,
+): Promise<NativeRingerPairingStatus> {
+  const { payload } = await callCloudFunction('getNativePushPairingStatus', {
+    code,
+  });
+  const data = payload as Record<string, unknown> | null | undefined;
+  const rawStatus = data?.status;
+  const status =
+    rawStatus === 'completed' ||
+    rawStatus === 'expired' ||
+    rawStatus === 'pending'
+      ? rawStatus
+      : 'pending';
+  const deviceModel =
+    typeof data?.deviceModel === 'string' && data.deviceModel.trim()
+      ? data.deviceModel.trim()
+      : null;
+
+  return { status, deviceModel };
 }
 
 export function buildNativeRingerPairUrl(code: string): string {

@@ -17,6 +17,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   createNativeRingerPairingCode: vi.fn(),
+  getNativeRingerPairingStatus: vi.fn(),
   showToast: vi.fn(),
 }));
 
@@ -41,6 +42,7 @@ vi.mock('@push', () => ({
   buildNativeRingerPairUrl: (code: string) =>
     `hangviduringer://pair?code=${encodeURIComponent(code)}`,
   createNativeRingerPairingCode: mocks.createNativeRingerPairingCode,
+  getNativeRingerPairingStatus: mocks.getNativeRingerPairingStatus,
 }));
 
 vi.mock('@components/toast', () => ({
@@ -48,7 +50,10 @@ vi.mock('@components/toast', () => ({
 }));
 
 vi.mock('@shared/i18n', () => ({
-  useI18n: () => ({ t: (key: string) => key }),
+  useI18n: () => ({
+    t: (key: string, params?: Record<string, string>) =>
+      params ? `${key}:${JSON.stringify(params)}` : key,
+  }),
 }));
 
 import { NativeRingerPairingDialog } from './NativeRingerPairingDialog';
@@ -56,6 +61,7 @@ import { NativeRingerPairingDialog } from './NativeRingerPairingDialog';
 describe('NativeRingerPairingDialog', () => {
   beforeEach(() => {
     mocks.createNativeRingerPairingCode.mockReset();
+    mocks.getNativeRingerPairingStatus.mockReset();
     mocks.showToast.mockReset();
     setAuthInitialized(true);
     setLoggedIn(false);
@@ -172,5 +178,44 @@ describe('NativeRingerPairingDialog', () => {
     expect(link.getAttribute('href')).toBe(
       'hangviduringer://pair?code=retry-code',
     );
+  });
+
+  it('shows verified Connected state with a Done button after returning from the ringer app', async () => {
+    setLoggedIn(true);
+    setUser({ uid: 'user-1' });
+    window.history.replaceState(null, '', '/?pairRinger=1');
+    mocks.createNativeRingerPairingCode.mockResolvedValue({
+      code: 'verify-code-123',
+      expiresAt: Date.now() + 60_000,
+    });
+    mocks.getNativeRingerPairingStatus.mockResolvedValue({
+      status: 'completed',
+      deviceModel: 'Pixel 7',
+    });
+
+    render(() => <NativeRingerPairingDialog />);
+
+    const link = await screen.findByRole('link', {
+      name: 'ringer.pairing.open_app',
+    });
+    link.addEventListener('click', (event) => event.preventDefault());
+    fireEvent.click(link);
+
+    window.dispatchEvent(new Event('focus'));
+
+    expect(
+      await screen.findByText(
+        'ringer.pairing.connected_device:{"device":"Pixel 7"}',
+      ),
+    ).toBeTruthy();
+    expect(mocks.getNativeRingerPairingStatus).toHaveBeenCalledWith(
+      'verify-code-123',
+    );
+    expect(screen.queryByRole('link')).toBeNull();
+
+    fireEvent.click(
+      screen.getByRole('button', { name: 'ringer.pairing.done' }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });

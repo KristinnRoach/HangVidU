@@ -255,6 +255,9 @@
   "ringer.pairing.error": "Could not prepare a pairing link. Please try again.",
   "ringer.pairing.retry": "Try again",
   "ringer.pairing.new_link": "Generate new link",
+  "ringer.pairing.connected": "Connected to HangVidU Ringer",
+  "ringer.pairing.connected_device": "Connected to HangVidU Ringer ({device})",
+  "ringer.pairing.done": "Done",
 
   "word.or": "or",
   "word.and": "and",

@@ -29,6 +29,7 @@ function createCreateNativePushPairingCodeHandler({
       await db.ref().update({
         [`nativePushPairingCodes/${codeHash}`]: {
           uid,
+          status: 'pending',
           createdAt: now,
           expiresAt,
         },

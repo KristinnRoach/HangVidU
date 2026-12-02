@@ -24,6 +24,9 @@ const {
   handleCompleteNativePushPairing,
 } = require('./push-notifications/complete-native-push-pairing-handler');
 const {
+  handleGetNativePushPairingStatus,
+} = require('./push-notifications/get-native-push-pairing-status-handler');
+const {
   handleSendCallNotification,
 } = require('./push-notifications/send-call-notification-handler');
 const {
@@ -78,6 +81,14 @@ exports.completeNativePushPairing = onRequest(
     region: REGION,
   },
   handleCompleteNativePushPairing,
+);
+
+exports.getNativePushPairingStatus = onRequest(
+  {
+    cors: true,
+    region: REGION,
+  },
+  handleGetNativePushPairingStatus,
 );
 
 exports.sendCallNotification = onRequest(

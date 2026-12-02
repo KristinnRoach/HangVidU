@@ -12,7 +12,7 @@ import {
   onCleanup,
   onMount,
 } from 'solid-js';
-import { Copy, ExternalLink } from 'lucide-solid';
+import { CheckCircle2, Copy, ExternalLink } from 'lucide-solid';
 
 import { useAuth } from '@auth';
 import Button from '@components/Button';
@@ -23,6 +23,7 @@ import {
   NATIVE_RINGER_PAIR_PARAM,
   buildNativeRingerPairUrl,
   createNativeRingerPairingCode,
+  getNativeRingerPairingStatus,
 } from '@push';
 import { useI18n } from '@shared/i18n';
 
@@ -30,6 +31,7 @@ type PairingState =
   | { status: 'idle' }
   | { status: 'loading' }
   | { status: 'ready'; code: string; pairUrl: string; expiresAt: number }
+  | { status: 'connected'; deviceModel: string | null }
   | { status: 'expired' }
   | { status: 'error' };
 
@@ -56,6 +58,8 @@ export function NativeRingerPairingDialog() {
   const [state, setState] = createSignal<PairingState>({ status: 'idle' });
 
   let signInPromptShown = false;
+  let handoffStarted = false;
+  let statusCheckInFlight = false;
   let requestSeq = 0;
   let expiryTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -68,6 +72,8 @@ export function NativeRingerPairingDialog() {
 
   function closeDialog() {
     requestSeq += 1;
+    handoffStarted = false;
+    statusCheckInFlight = false;
     clearExpiryTimer();
     setPending(false);
     setState({ status: 'idle' });
@@ -81,9 +87,22 @@ export function NativeRingerPairingDialog() {
     const current = state();
     return current.status === 'ready' ? current : null;
   });
+  const connectedState = createMemo(() => {
+    const current = state();
+    return current.status === 'connected' ? current : null;
+  });
+  const connectedMessage = createMemo(() => {
+    const connected = connectedState();
+    if (!connected) return null;
+    return connected.deviceModel
+      ? t('ringer.pairing.connected_device', { device: connected.deviceModel })
+      : t('ringer.pairing.connected');
+  });
 
   async function requestPairingCode(expectedUid: string) {
     const seq = ++requestSeq;
+    handoffStarted = false;
+    statusCheckInFlight = false;
     clearExpiryTimer();
     setState({ status: 'loading' });
 
@@ -122,6 +141,32 @@ export function NativeRingerPairingDialog() {
     }
   }
 
+  async function checkPairingStatus(
+    code: string,
+    expectedUid: string,
+    expectedSeq: number,
+  ) {
+    if (statusCheckInFlight) return;
+    statusCheckInFlight = true;
+    try {
+      const result = await getNativeRingerPairingStatus(code);
+      if (expectedSeq !== requestSeq || activeUid() !== expectedUid) {
+        return;
+      }
+      if (result.status === 'completed') {
+        clearExpiryTimer();
+        setState({ status: 'connected', deviceModel: result.deviceModel });
+      } else if (result.status === 'expired') {
+        clearExpiryTimer();
+        setState({ status: 'expired' });
+      }
+    } catch {
+      // Quietly keep the ready UI on transient network errors.
+    } finally {
+      statusCheckInFlight = false;
+    }
+  }
+
   onMount(() => {
     if (consumePairingRequestFromLocation()) {
       setPending(true);
@@ -146,6 +191,8 @@ export function NativeRingerPairingDialog() {
     const uid = activeUid();
     if (!uid) {
       requestSeq += 1;
+      handoffStarted = false;
+      statusCheckInFlight = false;
       clearExpiryTimer();
       setState({ status: 'idle' });
       return;
@@ -154,7 +201,27 @@ export function NativeRingerPairingDialog() {
     void requestPairingCode(uid);
   });
 
+  createEffect(() => {
+    const ready = readyState();
+    const uid = activeUid();
+    if (!ready || !uid || typeof window === 'undefined') return;
+
+    const seq = requestSeq;
+    const ac = new AbortController();
+    const checkOnReturn = () => {
+      if (!handoffStarted || document.visibilityState !== 'visible') return;
+      void checkPairingStatus(ready.code, uid, seq);
+    };
+
+    document.addEventListener('visibilitychange', checkOnReturn, {
+      signal: ac.signal,
+    });
+    window.addEventListener('focus', checkOnReturn, { signal: ac.signal });
+    onCleanup(() => ac.abort());
+  });
+
   async function copyCode(code: string) {
+    handoffStarted = true;
     try {
       await navigator.clipboard.writeText(code);
       showToast(t('ringer.pairing.copied'), { tone: 'success' });
@@ -177,11 +244,22 @@ export function NativeRingerPairingDialog() {
           if (!open) closeDialog();
         }}
         title={t('ringer.pairing.title')}
-        description={t('ringer.pairing.description')}
+        description={
+          connectedState() ? undefined : t('ringer.pairing.description')
+        }
         footer={
-          <Button variant='ghost' onClick={closeDialog}>
-            {t('shared.close')}
-          </Button>
+          <Show
+            when={connectedState()}
+            fallback={
+              <Button variant='ghost' onClick={closeDialog}>
+                {t('shared.close')}
+              </Button>
+            }
+          >
+            <Button variant='primary' onClick={closeDialog}>
+              {t('ringer.pairing.done')}
+            </Button>
+          </Show>
         }
       >
         <Show when={state().status === 'loading'}>
@@ -198,6 +276,9 @@ export function NativeRingerPairingDialog() {
                   installed PWAs allow launching the hangviduringer:// deep link. */}
               <a
                 href={ready().pairUrl}
+                onClick={() => {
+                  handoffStarted = true;
+                }}
                 class='inline-flex items-center justify-center gap-2 rounded-md bg-primary px-4 py-2.5 text-center text-sm font-medium text-white no-underline transition-colors motion-reduce:transition-none hover:bg-primary-hover focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary'
               >
                 <ExternalLink size={16} aria-hidden='true' />
@@ -215,6 +296,19 @@ export function NativeRingerPairingDialog() {
                   {t('ringer.pairing.copy_code')}
                 </Button>
               </div>
+            </div>
+          )}
+        </Show>
+
+        <Show when={connectedMessage()}>
+          {(message) => (
+            <div class='flex items-center gap-2.5 py-1 text-sm font-medium text-text-primary'>
+              <CheckCircle2
+                size={20}
+                class='shrink-0 text-success'
+                aria-hidden='true'
+              />
+              <span>{message()}</span>
             </div>
           )}
         </Show>

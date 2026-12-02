@@ -14,6 +14,9 @@ const {
   createCompleteNativePushPairingHandler,
 } = require('../push-notifications/complete-native-push-pairing-handler');
 const {
+  createGetNativePushPairingStatusHandler,
+} = require('../push-notifications/get-native-push-pairing-status-handler');
+const {
   PAIRING_CODE_TTL_MS,
   hashSecret,
 } = require('../push-notifications/native-push-device-store');
@@ -531,6 +534,7 @@ describe('native ringer pairing & device auth', () => {
     assert.equal(db.store.nativePushPairingCodes[pairingCode], undefined);
     assert.deepEqual(db.store.nativePushPairingCodes[codeHash], {
       uid: 'mom-uid',
+      status: 'pending',
       createdAt: 1700000000000,
       expiresAt: 1700000000000 + PAIRING_CODE_TTL_MS,
     });
@@ -584,7 +588,11 @@ describe('native ringer pairing & device auth', () => {
       tokenId,
       accountLabel: 'Mom',
     });
-    assert.equal(db.store.nativePushPairingCodes[codeHash], undefined);
+    assert.equal(db.store.nativePushPairingCodes[codeHash].status, 'completed');
+    assert.equal(
+      db.store.nativePushPairingCodes[codeHash].deviceModel,
+      'Pixel 7',
+    );
     assert.equal(db.store.nativePushTokenOwners[tokenId], 'mom-uid');
     assert.equal(
       db.store.users['mom-uid'].nativePushTokens[tokenId].deviceId,
@@ -749,5 +757,65 @@ describe('native ringer pairing & device auth', () => {
     );
     assert.equal(db.store.nativePushTokenOwners[tokenId], undefined);
     assert.equal(db.store.nativePushDevices[deviceId], undefined);
+  });
+
+  it('reports pending, completed (with cleanup), expired, and isolates other users', async () => {
+    const codeHash = hashSecret(pairingCode);
+    const db = createMockDb({
+      nativePushPairingCodes: {
+        [codeHash]: {
+          uid: 'mom-uid',
+          status: 'pending',
+          createdAt: 1700000000000,
+          expiresAt: 1700000300000,
+        },
+      },
+    });
+    const momHandler = createGetNativePushPairingStatusHandler({
+      getDatabase: () => db,
+      verifyAuthHeader: async () => 'mom-uid',
+      now: () => 1700000010000,
+    });
+    const otherHandler = createGetNativePushPairingStatusHandler({
+      getDatabase: () => db,
+      verifyAuthHeader: async () => 'other-uid',
+      now: () => 1700000010000,
+    });
+
+    const pendingRes = createMockRes();
+    await momHandler(
+      { method: 'POST', body: { code: pairingCode } },
+      pendingRes,
+    );
+    assert.equal(pendingRes.statusCode, 200);
+    assert.deepEqual(pendingRes.body, { status: 'pending', deviceModel: null });
+
+    const otherRes = createMockRes();
+    await otherHandler(
+      { method: 'POST', body: { code: pairingCode } },
+      otherRes,
+    );
+    assert.equal(otherRes.statusCode, 200);
+    assert.deepEqual(otherRes.body, { status: 'expired', deviceModel: null });
+    assert.ok(db.store.nativePushPairingCodes[codeHash]);
+
+    db.store.nativePushPairingCodes[codeHash] = {
+      uid: 'mom-uid',
+      status: 'completed',
+      createdAt: 1700000000000,
+      expiresAt: 1700000300000,
+      completedAt: 1700000015000,
+      deviceId,
+      deviceModel: 'Pixel 7',
+    };
+
+    const doneRes = createMockRes();
+    await momHandler({ method: 'POST', body: { code: pairingCode } }, doneRes);
+    assert.equal(doneRes.statusCode, 200);
+    assert.deepEqual(doneRes.body, {
+      status: 'completed',
+      deviceModel: 'Pixel 7',
+    });
+    assert.equal(db.store.nativePushPairingCodes[codeHash], undefined);
   });
 });

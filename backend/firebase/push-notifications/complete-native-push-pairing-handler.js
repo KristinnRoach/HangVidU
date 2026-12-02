@@ -83,6 +83,9 @@ function createCompleteNativePushPairingHandler({
           if (typeof current.uid !== 'string' || !current.uid) {
             return;
           }
+          if (current.status && current.status !== 'pending') {
+            return;
+          }
           if (
             typeof current.expiresAt !== 'number' ||
             current.expiresAt <= now
@@ -91,7 +94,11 @@ function createCompleteNativePushPairingHandler({
             return null;
           }
           claimed = current;
-          return null;
+          return {
+            ...current,
+            status: 'claiming',
+            claimedAt: now,
+          };
         });
 
       if (!txResult?.committed || !claimed) {
@@ -115,6 +122,18 @@ function createCompleteNativePushPairingHandler({
           deviceId,
           deviceSecretHash,
         });
+
+      const deviceModel =
+        updates[`nativePushDevices/${deviceId}`]?.deviceInfo?.model || null;
+      updates[`nativePushPairingCodes/${codeHash}`] = {
+        uid,
+        status: 'completed',
+        createdAt: claimed.createdAt ?? now,
+        expiresAt: claimed.expiresAt,
+        completedAt: now,
+        deviceId,
+        ...(deviceModel ? { deviceModel } : {}),
+      };
 
       await db.ref().update(updates);
 
