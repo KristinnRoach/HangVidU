@@ -1,7 +1,6 @@
-// Self-contained client contract for 1-way pairing of the optional Android
-// HangVidU Ringer companion app via ?pairRinger=<sessionId>. Remove this file
-// (and its export in src/push/index.js) together with
-// src/features/notifications/native-ringer-pairing/ to drop ringer pairing.
+// Client contract for 1-way pairing of the optional Android HangVidU Ringer
+// companion app via ?pairRinger=<sessionId>. Call alert routing for Ringer
+// phones lives in src/shared/native-ringer-device.ts.
 
 import { callCloudFunction } from './cloud-functions.js';
 

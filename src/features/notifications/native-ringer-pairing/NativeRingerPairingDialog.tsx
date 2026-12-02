@@ -1,8 +1,5 @@
-// Self-contained 1-way pairing flow for the optional Android HangVidU Ringer
-// app. Stays completely inert unless opened with ?pairRinger=<sessionId>.
-// To remove cleanly, delete this folder, its export in
-// src/features/notifications/index.js, <NativeRingerPairingDialog /> in
-// src/App.tsx, and src/push/native-ringer-pairing.ts.
+// 1-way pairing flow for the optional Android HangVidU Ringer app. Stays inert
+// unless opened with ?pairRinger=<sessionId>.
 
 import {
   Show,

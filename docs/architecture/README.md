@@ -52,6 +52,12 @@ and local storage for guests; old RTDB contacts are migration input, not an app
 write path. `@kidlib/p2p` owns WebRTC mechanics; the call feature supplies signaling
 and application behaviour.
 
+The optional Android [HangVidU Ringer](https://github.com/KristinnRoach/HangVidURinger)
+rings for incoming calls over FCM. It pairs through Firebase Functions with its own
+device credential, and its declines reach the Worker through the
+`declineNativeCall` relay. On its phone the web app leaves call alerts to it; see
+[backend/firebase/README.md](../../backend/firebase/README.md).
+
 A call is a signaling room, and knowing its random ID is what grants access.
 The room's Durable Object is the only admission authority: at most
 `ROOM_MEMBER_LIMIT` accounts, each with one joined endpoint. Clients set no
