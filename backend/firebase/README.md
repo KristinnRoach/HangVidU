@@ -18,6 +18,7 @@ Push backend internals live under [push-notifications](./push-notifications/):
 On a phone with the Android Ringer, the Ringer is the only call alert. The web
 app marks that browser (`src/shared/native-ringer-device.ts`) and sends
 `deviceInfo.nativeRinger` with its Web Push subscription. `sendCallNotification`
-then skips call Web Push to that subscription once the FCM push succeeds, and
+then skips call Web Push to that subscription once every Ringer's FCM push
+succeeds, and
 sends `call_answered` / `call_declined` over FCM only, so the Ringer stops when
 the call is handled on another device.

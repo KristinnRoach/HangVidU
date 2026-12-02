@@ -84,8 +84,11 @@ function createSendCallNotificationHandler({
       const fcmPromise = sendFcmCall(targetUserId, payload);
       const [webSettled, fcmSettled] = await Promise.allSettled([
         sendWebPush(targetUserId, payload, {
+          // Results aren't tied to a phone, so any failed Ringer keeps Web Push
+          // on all Ringer phones: a duplicate alert beats a missed call.
           skipNativeRingerDevices: fcmPromise.then(
-            (result) => (result?.successCount || 0) > 0,
+            (result) =>
+              (result?.successCount || 0) > 0 && !result?.failureCount,
             () => false,
           ),
         }),

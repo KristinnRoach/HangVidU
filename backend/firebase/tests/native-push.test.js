@@ -482,20 +482,24 @@ describe('sendCallNotification handler fan-out', () => {
     assert.equal(res.body.failureCount, 1);
   });
 
-  const fcmResult = (successCount) => ({
+  const fcmResult = (
+    successCount,
+    failureCount = successCount > 0 ? 0 : 1,
+  ) => ({
     sent: successCount > 0,
     reason: successCount > 0 ? 'sent' : 'all-deliveries-failed',
-    totalTokens: 1,
+    totalTokens: successCount + failureCount,
     successCount,
-    failureCount: successCount > 0 ? 0 : 1,
+    failureCount,
     failures: [],
   });
 
-  for (const [fcmSuccessCount, expectedSkip] of [
-    [1, true],
-    [0, false],
+  for (const [fcmSuccessCount, fcmFailureCount, expectedSkip, label] of [
+    [1, 0, true, 'every Ringer gets it'],
+    [0, 1, false, 'the Ringer push fails'],
+    [1, 1, false, 'one of two Ringers fails'],
   ]) {
-    it(`tells Web Push to ${expectedSkip ? 'skip' : 'keep'} Ringer phones when FCM ${expectedSkip ? 'succeeds' : 'fails'}`, async () => {
+    it(`tells Web Push to ${expectedSkip ? 'skip' : 'keep'} Ringer phones when ${label}`, async () => {
       let skip;
       const handler = createSendCallNotificationHandler({
         verifyAuthHeader: async () => 'alice',
@@ -510,7 +514,8 @@ describe('sendCallNotification handler fan-out', () => {
             failures: [],
           };
         },
-        sendFcmCallToUser: async () => fcmResult(fcmSuccessCount),
+        sendFcmCallToUser: async () =>
+          fcmResult(fcmSuccessCount, fcmFailureCount),
       });
 
       await handler(baseReq, createMockRes());

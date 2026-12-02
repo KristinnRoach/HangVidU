@@ -32,9 +32,9 @@ function getPushUrgency(type) {
  * Sends a normalized push payload to all stored subscriptions for one user.
  *
  * `skipNativeRingerDevices` (a promise, so other subscriptions don't wait on
- * it) resolves true once the Android Ringer has taken the call push. Browsers
- * on that phone (`deviceInfo.nativeRinger`) are then skipped so they don't show
- * a second call alert; if the Ringer push failed they still get it.
+ * it) resolves true once every Android Ringer has taken the call push. Browsers
+ * on Ringer phones (`deviceInfo.nativeRinger`) are then skipped so they don't
+ * show a second call alert; if any Ringer push failed they still get it.
  */
 async function sendWebPushToUser(
   userId,
