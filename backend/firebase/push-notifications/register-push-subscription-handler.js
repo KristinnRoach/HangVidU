@@ -79,57 +79,75 @@ function isValidSubscription(subscription) {
   );
 }
 
-/**
- * Registers the current browser push subscription for the authenticated user.
- */
-async function handleRegisterPushSubscription(req, res) {
-  try {
-    if (req.method !== 'POST') {
-      return res.status(405).json({ error: 'Method not allowed' });
+function createRegisterPushSubscriptionHandler({
+  getDatabase: getDb = getDatabase,
+  verifyAuthHeader: verifyAuth = verifyAuthHeader,
+} = {}) {
+  /**
+   * Registers the current browser push subscription for the authenticated user.
+   * Responds with `nativeRinger`: whether this user still has a paired Android
+   * Ringer, so a browser marked as a Ringer phone can clear its stale flag.
+   */
+  return async function handleRegisterPushSubscription(req, res) {
+    try {
+      if (req.method !== 'POST') {
+        return res.status(405).json({ error: 'Method not allowed' });
+      }
+
+      const uid = await verifyAuth(req);
+      const { subscription, deviceInfo = {} } = req.body || {};
+
+      if (!isValidSubscription(subscription)) {
+        return res
+          .status(400)
+          .json({ error: 'Missing or invalid subscription' });
+      }
+
+      const subscriptionId = getSubscriptionId(subscription.endpoint);
+      const sanitizedDeviceInfo = sanitizeDeviceInfo(deviceInfo);
+      const now = Date.now();
+      const db = getDb();
+      const nativeTokensSnapshot = await db
+        .ref(`users/${uid}/nativePushTokens`)
+        .once('value');
+      const nativeRinger = nativeTokensSnapshot.val() != null;
+      if (!nativeRinger) delete sanitizedDeviceInfo.nativeRinger;
+
+      const { updates, removedFromUserIds } =
+        await getExclusiveSubscriptionOwnershipUpdates(db, uid, subscriptionId);
+
+      updates[`users/${uid}/pushSubscriptions/${subscriptionId}`] = {
+        subscription,
+        endpoint: subscription.endpoint,
+        keys: subscription.keys,
+        createdAt: now,
+        lastUsed: now,
+        deviceInfo: sanitizedDeviceInfo,
+      };
+
+      await db.ref().update(updates);
+
+      if (removedFromUserIds.length > 0) {
+        console.warn('[Push] Reassigned subscription ownership', {
+          subscriptionKey: maskSubscriptionKey(subscriptionId),
+          claimedByUserId: uid,
+          removedFromUserIds,
+        });
+      }
+
+      return res.json({ success: true, subscriptionId, nativeRinger });
+    } catch (error) {
+      console.error('[Push] Failed to register subscription:', error);
+      return res
+        .status(error.statusCode || 500)
+        .json({ error: error.message || 'Internal server error' });
     }
-
-    const uid = await verifyAuthHeader(req);
-    const { subscription, deviceInfo = {} } = req.body || {};
-
-    if (!isValidSubscription(subscription)) {
-      return res.status(400).json({ error: 'Missing or invalid subscription' });
-    }
-
-    const subscriptionId = getSubscriptionId(subscription.endpoint);
-    const sanitizedDeviceInfo = sanitizeDeviceInfo(deviceInfo);
-    const now = Date.now();
-    const db = getDatabase();
-    const { updates, removedFromUserIds } =
-      await getExclusiveSubscriptionOwnershipUpdates(db, uid, subscriptionId);
-
-    updates[`users/${uid}/pushSubscriptions/${subscriptionId}`] = {
-      subscription,
-      endpoint: subscription.endpoint,
-      keys: subscription.keys,
-      createdAt: now,
-      lastUsed: now,
-      deviceInfo: sanitizedDeviceInfo,
-    };
-
-    await db.ref().update(updates);
-
-    if (removedFromUserIds.length > 0) {
-      console.warn('[Push] Reassigned subscription ownership', {
-        subscriptionKey: maskSubscriptionKey(subscriptionId),
-        claimedByUserId: uid,
-        removedFromUserIds,
-      });
-    }
-
-    return res.json({ success: true, subscriptionId });
-  } catch (error) {
-    console.error('[Push] Failed to register subscription:', error);
-    return res
-      .status(error.statusCode || 500)
-      .json({ error: error.message || 'Internal server error' });
-  }
+  };
 }
 
+const handleRegisterPushSubscription = createRegisterPushSubscriptionHandler();
+
 module.exports = {
+  createRegisterPushSubscriptionHandler,
   handleRegisterPushSubscription,
 };

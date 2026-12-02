@@ -37,6 +37,13 @@ export function CallDialogs() {
   const kind = (audioOnly?: boolean) =>
     audioOnly ? t('message.audioCall') : t('message.videoCall');
 
+  // On a phone with the Android Ringer, the Ringer alone rings and answers.
+  // The flag is plain storage, so read the call first to keep it tracked.
+  const inAppIncomingCall = () => {
+    const call = handshake.incomingCall();
+    return call && !hasNativeRinger() ? call : null;
+  };
+
   return (
     <Switch>
       {/* Ringing a contact into a live call shows in the call view instead. */}
@@ -71,8 +78,7 @@ export function CallDialogs() {
           ring={() => void ringtoneManager.playBusy()}
         />
       </Match>
-      {/* On a phone with the Android Ringer, the Ringer alone rings and answers. */}
-      <Match when={!hasNativeRinger() && handshake.incomingCall()}>
+      <Match when={inAppIncomingCall()}>
         {(call) => {
           const name = () => call().callerName || t('shared.unknown');
           return (

@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
 
 import {
+  clearNativeRinger,
   consumeNativeRingerUrlMarker,
   hasNativeRinger,
   markNativeRinger,
@@ -17,6 +18,8 @@ describe('native ringer device flag', () => {
     expect(markNativeRinger()).toBe(true);
     expect(markNativeRinger()).toBe(false);
     expect(hasNativeRinger()).toBe(true);
+    clearNativeRinger();
+    expect(hasNativeRinger()).toBe(false);
   });
 
   it('consumes the Ringer URL marker and keeps other params', () => {

@@ -6,7 +6,9 @@
 // Set when pairing is approved in this browser, or when the Ringer opens
 // HangVidU with ?ringer=1 (answer and missed-call links), which also covers
 // phones paired before this flag existed. Chrome and installed PWAs on Android
-// share storage per origin, so either surface sees the flag.
+// share storage per origin, so either surface sees the flag. Cleared when push
+// registration reports that the signed-in user has no Ringer (unpaired,
+// uninstalled, or another account signed in).
 
 const STORAGE_KEY = 'hangvidu:native-ringer-device';
 export const NATIVE_RINGER_URL_PARAM = 'ringer';
@@ -27,6 +29,14 @@ export function markNativeRinger(): boolean {
     return hasNativeRinger();
   } catch {
     return false;
+  }
+}
+
+export function clearNativeRinger(): void {
+  try {
+    globalThis.localStorage?.removeItem(STORAGE_KEY);
+  } catch {
+    // Storage unavailable: nothing to clear.
   }
 }
 
