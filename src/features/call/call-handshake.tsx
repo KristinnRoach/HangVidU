@@ -1,4 +1,5 @@
 import {
+  batch,
   createContext,
   createEffect,
   createMemo,
@@ -62,10 +63,6 @@ const CallHandshakeContext = createContext<CallHandshakeContextValue>();
 type IncomingCallNotificationOpenedPayload = IncomingCallNotificationDetails & {
   accept?: boolean;
 };
-
-// TEMPORARY: require an explicit in-app Accept tap while iOS call acceptance
-// is being diagnosed. Set to true to restore notification-action auto-accept.
-const ENABLE_NOTIFICATION_AUTO_ACCEPT = false;
 
 function optionalTimestamp(params: URLSearchParams): number | undefined {
   const rawTimestamp = params.get('timestamp');
@@ -255,9 +252,29 @@ export function CallHandshakeProvider(props: ParentProps) {
     declineIncoming: controller.declineIncoming,
   };
 
-  // Auto-answer when the app was opened from a push notification's explicit
-  // "Accept" action (SW appends ?accept=1). No-ops on a plain body click or if
-  // no matching invite arrives, falling back to the in-app dialog (one tap).
+  // Re-attach the incoming-call listener whenever the logged-in user changes.
+  // A one-shot init at mount missed the common case where login completes
+  // AFTER mount (the listener never attached → no incoming-call dialog until a
+  // reload). Keying on the uid avoids tearing down an active call on unrelated
+  // auth-state updates (e.g. token refresh) that don't change the user.
+  // Registered before notification auto-accept so controller.init() runs first.
+  let attachedUid: string | null | undefined;
+  createEffect(() => {
+    const uid = auth.user()?.uid ?? null;
+    if (uid === attachedUid) return;
+
+    attachedUid = uid;
+    if (uid) {
+      controller.init();
+    } else {
+      controller.cleanup();
+    }
+  });
+
+  // Auto-answer when the app was opened from an explicit "Accept"/"Answer"
+  // action (SW or native Android ringer appends ?accept=1). No-ops on a plain
+  // body click or if no matching invite arrives, falling back to the in-app
+  // dialog.
   if (typeof window !== 'undefined') {
     const params = new URLSearchParams(window.location.search);
     const hasAcceptMarker = params.get('accept') === '1';
@@ -270,7 +287,7 @@ export function CallHandshakeProvider(props: ParentProps) {
     const [wantAcceptCallInviteId, setWantAcceptCallInviteId] = createSignal<
       string | null
     >(
-      ENABLE_NOTIFICATION_AUTO_ACCEPT && hasAcceptMarker
+      hasAcceptMarker
         ? (initialNotificationDetails?.callInviteId ?? null)
         : null,
     );
@@ -292,16 +309,13 @@ export function CallHandshakeProvider(props: ParentProps) {
       (payload: IncomingCallNotificationOpenedPayload) => {
         const notificationDetails =
           incomingCallNotificationDetailsFromPayload(payload);
-        if (notificationDetails) {
+        if (!notificationDetails) return;
+        batch(() => {
           setQueuedNotificationDetails(notificationDetails);
-        }
-        if (
-          ENABLE_NOTIFICATION_AUTO_ACCEPT &&
-          payload.accept &&
-          notificationDetails
-        ) {
-          setWantAcceptCallInviteId(notificationDetails.callInviteId);
-        }
+          if (payload.accept) {
+            setWantAcceptCallInviteId(notificationDetails.callInviteId);
+          }
+        });
       },
     );
     onCleanup(() => unsubscribeIncomingCallNotification());
@@ -311,7 +325,20 @@ export function CallHandshakeProvider(props: ParentProps) {
       const notificationDetails = queuedNotificationDetails();
       if (!notificationDetails) return;
       setQueuedNotificationDetails(null);
-      controller.showIncomingCallFromNotification(notificationDetails);
+      // Batch show + auto-accept so CallDialogs never mounts an incoming-call
+      // prompt or starts the in-app ringtone before transitioning to accepting.
+      batch(() => {
+        controller.showIncomingCallFromNotification(notificationDetails);
+        if (
+          untrack(wantAcceptCallInviteId) ===
+            notificationDetails.callInviteId &&
+          untrack(incomingCall)?.callInviteId ===
+            notificationDetails.callInviteId
+        ) {
+          setWantAcceptCallInviteId(null);
+          controller.acceptIncoming();
+        }
+      });
     });
 
     createEffect(() => {
@@ -323,24 +350,6 @@ export function CallHandshakeProvider(props: ParentProps) {
       }
     });
   }
-
-  // Re-attach the incoming-call listener whenever the logged-in user changes.
-  // A one-shot init at mount missed the common case where login completes
-  // AFTER mount (the listener never attached → no incoming-call dialog until a
-  // reload). Keying on the uid avoids tearing down an active call on unrelated
-  // auth-state updates (e.g. token refresh) that don't change the user.
-  let attachedUid: string | null | undefined;
-  createEffect(() => {
-    const uid = auth.user()?.uid ?? null;
-    if (uid === attachedUid) return;
-
-    attachedUid = uid;
-    if (uid) {
-      controller.init();
-    } else {
-      controller.cleanup();
-    }
-  });
 
   if (typeof window !== 'undefined') {
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {

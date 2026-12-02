@@ -6,7 +6,7 @@ import {
   it,
   vi,
 } from 'vite-plus/test';
-import { Show, createSignal } from 'solid-js';
+import { Show, createEffect, createSignal } from 'solid-js';
 import { render, cleanup } from '@solidjs/testing-library';
 import { whenAppReloadAllowed } from '../../shared/app-reload/index.js';
 import { CallHandshakeProvider, useCallHandshake } from './call-handshake';
@@ -324,5 +324,108 @@ describe('CallHandshakeProvider', () => {
         startedAt: undefined,
       }),
     );
+    expect(mocks.acceptIncoming).not.toHaveBeenCalled();
+  });
+
+  it('auto-accepts a cold-start ?accept=1 launch after init without flashing the incoming dialog', () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/?call=1&conversationId=room-1&callInviteId=call-invite-1&callerId=caller-1&callerName=Caller&accept=1',
+    );
+    const [user, setUser] = createSignal(null);
+    mocks.user = user;
+
+    const callOrder = [];
+    const seenIncomingCalls = [];
+    mocks.init.mockImplementation(() => {
+      callOrder.push('init');
+    });
+    mocks.showIncomingCallFromNotification.mockImplementation((details) => {
+      callOrder.push('show');
+      mocks.controllerOptions.onStateChange({
+        direction: 'incoming',
+        call: { ...details },
+      });
+    });
+    mocks.acceptIncoming.mockImplementation(() => {
+      callOrder.push('accept');
+      mocks.controllerOptions.onStateChange({
+        direction: 'accepting',
+        call: { callInviteId: 'call-invite-1', roomId: 'room-1' },
+      });
+    });
+
+    function IncomingObserver() {
+      const handshake = useCallHandshake();
+      createEffect(() => {
+        const incoming = handshake.incomingCall();
+        if (incoming) seenIncomingCalls.push(incoming);
+      });
+      return null;
+    }
+
+    render(() => (
+      <CallHandshakeProvider>
+        <IncomingObserver />
+      </CallHandshakeProvider>
+    ));
+
+    // accept=1 is stripped from the URL on mount so a reload won't re-accept.
+    expect(
+      new URLSearchParams(window.location.search).get('accept'),
+    ).toBeNull();
+    expect(mocks.acceptIncoming).not.toHaveBeenCalled();
+
+    setUser({ uid: 'u1' });
+
+    expect(callOrder).toEqual(['init', 'show', 'accept']);
+    expect(seenIncomingCalls).toEqual([]);
+  });
+
+  it('auto-accepts evt:call:notification:opened with accept=true without flashing the incoming dialog', () => {
+    const [user] = createSignal({ uid: 'u1' });
+    mocks.user = user;
+
+    const seenIncomingCalls = [];
+    mocks.showIncomingCallFromNotification.mockImplementation((details) => {
+      mocks.controllerOptions.onStateChange({
+        direction: 'incoming',
+        call: { ...details },
+      });
+    });
+    mocks.acceptIncoming.mockImplementation(() => {
+      mocks.controllerOptions.onStateChange({
+        direction: 'accepting',
+        call: { callInviteId: 'call-invite-2', roomId: 'room-2' },
+      });
+    });
+
+    function IncomingObserver() {
+      const handshake = useCallHandshake();
+      createEffect(() => {
+        const incoming = handshake.incomingCall();
+        if (incoming) seenIncomingCalls.push(incoming);
+      });
+      return null;
+    }
+
+    render(() => (
+      <CallHandshakeProvider>
+        <IncomingObserver />
+      </CallHandshakeProvider>
+    ));
+
+    const handler = mocks.subscriptions.get('evt:call:notification:opened');
+    handler?.({
+      callInviteId: 'call-invite-2',
+      roomId: 'room-2',
+      callerId: 'caller-2',
+      callerName: 'Caller',
+      accept: true,
+    });
+
+    expect(mocks.acceptIncoming).toHaveBeenCalledTimes(1);
+    expect(seenIncomingCalls).toEqual([]);
   });
 });
