@@ -26,6 +26,9 @@ const {
   createFcmCallSender,
 } = require('../push-notifications/fcm-delivery');
 const {
+  createDeclineNativeCallHandler,
+} = require('../push-notifications/decline-native-call-handler');
+const {
   createSendCallNotificationHandler,
 } = require('../push-notifications/send-call-notification-handler');
 const {
@@ -895,5 +898,83 @@ describe('native ringer 1-way pairing & device auth', () => {
     );
     assert.equal(db.store.nativePushTokenOwners[tokenId], undefined);
     assert.equal(db.store.nativePushDevices[deviceId], undefined);
+  });
+});
+
+describe('declineNativeCall handler', () => {
+  const deviceId = 'fedcba9876543210fedcba9876543210';
+  const deviceSecret = 'd'.repeat(43);
+  const createDb = () =>
+    createMockDb({
+      nativePushDevices: {
+        [deviceId]: { uid: 'mom-uid', secretHash: hashSecret(deviceSecret) },
+      },
+    });
+  const declineReq = (
+    authorization = `Device ${deviceId}.${deviceSecret}`,
+  ) => ({
+    method: 'POST',
+    headers: { authorization },
+    body: { roomId: 'room-1', callerId: 'kid-uid', callInviteId: 'invite-1' },
+  });
+  const createHandler = (fetchImpl) =>
+    createDeclineNativeCallHandler({
+      getDatabase: createDb,
+      verifyAuthHeader: async () => {
+        throw new Error('Bearer auth should not be used for Device header');
+      },
+      fetch: fetchImpl,
+      apiUrl: 'https://api.example.test/',
+      declineKey: 'test-key',
+    });
+
+  it("relays a rejected response to the Worker as the device's owner", async () => {
+    let request;
+    const handler = createHandler(async (url, init) => {
+      request = { url, init };
+      return new Response('{"ok":true}', { status: 200 });
+    });
+    const res = createMockRes();
+
+    await handler(declineReq(), res);
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body, { success: true, declined: true });
+    assert.equal(request.url, 'https://api.example.test/calls/response');
+    assert.equal(request.init.headers.Authorization, 'Internal test-key');
+    assert.equal(request.init.headers['X-HangVidU-User'], 'mom-uid');
+    assert.deepEqual(JSON.parse(request.init.body), {
+      conversationId: 'room-1',
+      callerId: 'kid-uid',
+      callInviteId: 'invite-1',
+      responseType: 'rejected',
+    });
+  });
+
+  it('treats an already-ended call as nothing to decline', async () => {
+    const handler = createHandler(
+      async () =>
+        new Response('{"error":"stale_call_invite"}', { status: 409 }),
+    );
+    const res = createMockRes();
+
+    await handler(declineReq(), res);
+
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body, { success: true, declined: false });
+  });
+
+  it('rejects an invalid device credential without calling the Worker', async () => {
+    let called = false;
+    const handler = createHandler(async () => {
+      called = true;
+      return new Response('{}', { status: 200 });
+    });
+    const res = createMockRes();
+
+    await handler(declineReq(`Device ${deviceId}.${'x'.repeat(43)}`), res);
+
+    assert.equal(res.statusCode, 401);
+    assert.equal(called, false);
   });
 });

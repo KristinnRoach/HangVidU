@@ -939,6 +939,92 @@ describe('call invite retention', () => {
     }
   });
 
+  describe('Android Ringer decline relay', () => {
+    function ringerDecline(key: string, userId: string, body: unknown) {
+      return SELF.fetch('https://data/calls/response', {
+        method: 'POST',
+        headers: {
+          Authorization: `Internal ${key}`,
+          'X-HangVidU-User': userId,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+    }
+
+    async function pendingInvite() {
+      const callInviteId = `invite-${crypto.randomUUID()}`;
+      const callerId = `caller-${crypto.randomUUID()}`;
+      const calleeId = `callee-${crypto.randomUUID()}`;
+      const conversationId = await resolveOrCreateDirect(
+        env.DB,
+        callerId,
+        calleeId,
+        1000,
+      );
+      const callerToken = await signToken(validClaims(callerId));
+      expect(
+        (
+          await jsonPost('/calls/invite', callerToken, {
+            callInviteId,
+            conversationId,
+            calleeId,
+            expiresAt: Date.now() + 30_000,
+          })
+        ).status,
+      ).toBe(200);
+      return { callInviteId, callerId, calleeId, conversationId };
+    }
+
+    it('declines the pending invite as the callee', async () => {
+      const call = await pendingInvite();
+      const body = {
+        callInviteId: call.callInviteId,
+        conversationId: call.conversationId,
+        callerId: call.callerId,
+        responseType: 'rejected',
+      };
+
+      const res = await ringerDecline(
+        'test-ringer-decline-key',
+        call.calleeId,
+        body,
+      );
+      expect(res.status).toBe(200);
+      // The invite is consumed, so a second response finds nothing pending.
+      expect(
+        (await ringerDecline('test-ringer-decline-key', call.calleeId, body))
+          .status,
+      ).toBe(409);
+    });
+
+    it('cannot accept a call', async () => {
+      const call = await pendingInvite();
+      const res = await ringerDecline(
+        'test-ringer-decline-key',
+        call.calleeId,
+        {
+          callInviteId: call.callInviteId,
+          conversationId: call.conversationId,
+          callerId: call.callerId,
+          responseType: 'accepted',
+        },
+      );
+      expect(res.status).toBe(403);
+    });
+
+    it('rejects a wrong key', async () => {
+      const call = await pendingInvite();
+      const res = await ringerDecline('wrong-key', call.calleeId, {
+        callInviteId: call.callInviteId,
+        conversationId: call.conversationId,
+        callerId: call.callerId,
+        responseType: 'rejected',
+      });
+      expect(res.status).toBe(401);
+    });
+  });
+
   it('does not replay a pending invite after callee response', async () => {
     const callInviteId = `invite-${crypto.randomUUID()}`;
     const callerId = `caller-${crypto.randomUUID()}`;

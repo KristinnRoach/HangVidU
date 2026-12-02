@@ -27,6 +27,9 @@ const {
   handleApproveNativePushPairing,
 } = require('./push-notifications/approve-native-push-pairing-handler');
 const {
+  handleDeclineNativeCall,
+} = require('./push-notifications/decline-native-call-handler');
+const {
   handleSendCallNotification,
 } = require('./push-notifications/send-call-notification-handler');
 const {
@@ -65,6 +68,14 @@ exports.removeNativePushToken = onRequest(
     region: REGION,
   },
   handleRemoveNativePushToken,
+);
+
+exports.declineNativeCall = onRequest(
+  {
+    cors: true,
+    region: REGION,
+  },
+  handleDeclineNativeCall,
 );
 
 exports.startNativePushPairing = onRequest(

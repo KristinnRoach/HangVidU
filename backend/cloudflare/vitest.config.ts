@@ -13,6 +13,7 @@ export default defineConfig(async () => {
           bindings: {
             TEST_MIGRATIONS: migrations,
             TURN_KEY_API_TOKEN: 'test-turn-api-token',
+            RINGER_DECLINE_KEY: 'test-ringer-decline-key',
           },
         },
         wrangler: { configPath: './wrangler.jsonc' },
