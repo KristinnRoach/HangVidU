@@ -18,6 +18,7 @@ import {
 const mocks = vi.hoisted(() => ({
   getNativeRingerPairingSession: vi.fn(),
   approveNativeRingerPairing: vi.fn(),
+  markNativeRingerDevice: vi.fn(),
   showToast: vi.fn(),
 }));
 
@@ -42,6 +43,7 @@ vi.mock('@push', () => ({
   NATIVE_RINGER_SESSION_PATTERN: /^[A-Za-z0-9_-]{32,128}$/,
   getNativeRingerPairingSession: mocks.getNativeRingerPairingSession,
   approveNativeRingerPairing: mocks.approveNativeRingerPairing,
+  markNativeRingerDevice: mocks.markNativeRingerDevice,
 }));
 
 vi.mock('@components/toast', () => ({
@@ -63,6 +65,7 @@ describe('NativeRingerPairingDialog', () => {
   beforeEach(() => {
     mocks.getNativeRingerPairingSession.mockReset();
     mocks.approveNativeRingerPairing.mockReset();
+    mocks.markNativeRingerDevice.mockReset();
     mocks.showToast.mockReset();
     setAuthInitialized(true);
     setLoggedIn(false);
@@ -125,6 +128,7 @@ describe('NativeRingerPairingDialog', () => {
         'ringer.pairing.connected_device:{"device":"Pixel 7"}',
       ),
     ).toBeTruthy();
+    expect(mocks.markNativeRingerDevice).toHaveBeenCalledTimes(1);
 
     fireEvent.click(
       screen.getByRole('button', { name: 'ringer.pairing.done' }),

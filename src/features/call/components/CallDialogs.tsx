@@ -1,6 +1,7 @@
 import { Match, onCleanup, onMount, Switch, type JSX } from 'solid-js';
 
 import { useI18n } from '@shared/i18n';
+import { hasNativeRinger } from '@shared/native-ringer-device';
 import { callIndicators } from '@shared/utils/ui-utils/call-indicators';
 import Button from '../../../components/Button';
 import Dialog from '../../../components/dialogs/Dialog';
@@ -70,7 +71,8 @@ export function CallDialogs() {
           ring={() => void ringtoneManager.playBusy()}
         />
       </Match>
-      <Match when={handshake.incomingCall()}>
+      {/* On a phone with the Android Ringer, the Ringer alone rings and answers. */}
+      <Match when={!hasNativeRinger() && handshake.incomingCall()}>
         {(call) => {
           const name = () => call().callerName || t('shared.unknown');
           return (

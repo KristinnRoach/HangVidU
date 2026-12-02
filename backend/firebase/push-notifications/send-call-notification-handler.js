@@ -1,6 +1,9 @@
 const { verifyAuthHeader } = require('./auth');
 const { sendFcmCallToUser } = require('./fcm-delivery');
-const { buildCallPayload } = require('./notification-payload-builder');
+const {
+  buildCallPayload,
+  isRingerStopType,
+} = require('./notification-payload-builder');
 const { sendWebPushToUser } = require('./web-push-delivery');
 
 function normalizeChannelResult(settled, channel, totalKey) {
@@ -50,7 +53,7 @@ function createSendCallNotificationHandler({
         return res.status(405).json({ error: 'Method not allowed' });
       }
 
-      await verifyAuth(req);
+      const uid = await verifyAuth(req);
 
       const { targetUserId, callData } = req.body || {};
       if (!targetUserId || !callData) {
@@ -64,9 +67,29 @@ function createSendCallNotificationHandler({
         targetUserId,
       });
 
+      if (isRingerStopType(payload.data.type)) {
+        // Only the callee may stop their own Ringer.
+        if (targetUserId !== uid) {
+          return res.status(403).json({ error: 'Forbidden' });
+        }
+        const fcm = await sendFcmCall(targetUserId, payload);
+        return res.json({
+          success: fcm.successCount > 0,
+          delivered: fcm.successCount > 0,
+          successCount: fcm.successCount || 0,
+          failureCount: fcm.failureCount || 0,
+        });
+      }
+
+      const fcmPromise = sendFcmCall(targetUserId, payload);
       const [webSettled, fcmSettled] = await Promise.allSettled([
-        sendWebPush(targetUserId, payload),
-        sendFcmCall(targetUserId, payload),
+        sendWebPush(targetUserId, payload, {
+          skipNativeRingerDevices: fcmPromise.then(
+            (result) => (result?.successCount || 0) > 0,
+            () => false,
+          ),
+        }),
+        fcmPromise,
       ]);
 
       const web = normalizeChannelResult(

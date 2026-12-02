@@ -479,6 +479,102 @@ describe('sendCallNotification handler fan-out', () => {
     assert.equal(res.body.failureCount, 1);
   });
 
+  const fcmResult = (successCount) => ({
+    sent: successCount > 0,
+    reason: successCount > 0 ? 'sent' : 'all-deliveries-failed',
+    totalTokens: 1,
+    successCount,
+    failureCount: successCount > 0 ? 0 : 1,
+    failures: [],
+  });
+
+  for (const [fcmSuccessCount, expectedSkip] of [
+    [1, true],
+    [0, false],
+  ]) {
+    it(`tells Web Push to ${expectedSkip ? 'skip' : 'keep'} Ringer phones when FCM ${expectedSkip ? 'succeeds' : 'fails'}`, async () => {
+      let skip;
+      const handler = createSendCallNotificationHandler({
+        verifyAuthHeader: async () => 'alice',
+        sendWebPushToUser: async (_userId, _payload, options) => {
+          skip = await options.skipNativeRingerDevices;
+          return {
+            sent: true,
+            reason: 'sent',
+            totalSubscriptions: 1,
+            successCount: 1,
+            failureCount: 0,
+            failures: [],
+          };
+        },
+        sendFcmCallToUser: async () => fcmResult(fcmSuccessCount),
+      });
+
+      await handler(baseReq, createMockRes());
+      assert.equal(skip, expectedSkip);
+    });
+  }
+
+  it("sends call_answered to the caller's own Ringer over FCM only", async () => {
+    let fcmPayload;
+    const handler = createSendCallNotificationHandler({
+      verifyAuthHeader: async () => 'bob',
+      sendWebPushToUser: async () => {
+        throw new Error('Web Push must not be used for stop types');
+      },
+      sendFcmCallToUser: async (_userId, payload) => {
+        fcmPayload = payload;
+        return fcmResult(1);
+      },
+    });
+    const res = createMockRes();
+
+    await handler(
+      {
+        method: 'POST',
+        body: {
+          targetUserId: 'bob',
+          callData: {
+            type: 'call_answered',
+            roomId: 'room-1',
+            callerId: 'alice',
+            callInviteId: 'invite-1',
+          },
+        },
+      },
+      res,
+    );
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.delivered, true);
+    assert.equal(fcmPayload.data.type, 'call_answered');
+    assert.equal(fcmPayload.data.callInviteId, 'invite-1');
+  });
+
+  it("rejects stopping another user's Ringer", async () => {
+    let fcmCalled = false;
+    const handler = createSendCallNotificationHandler({
+      verifyAuthHeader: async () => 'alice',
+      sendFcmCallToUser: async () => {
+        fcmCalled = true;
+        return fcmResult(1);
+      },
+    });
+    const res = createMockRes();
+
+    await handler(
+      {
+        method: 'POST',
+        body: {
+          targetUserId: 'bob',
+          callData: { type: 'call_declined', roomId: 'room-1' },
+        },
+      },
+      res,
+    );
+    assert.equal(res.statusCode, 403);
+    assert.equal(fcmCalled, false);
+  });
+
   it('returns 502 when all delivery attempts fail', async () => {
     const handler = createSendCallNotificationHandler({
       verifyAuthHeader: async () => 'alice',

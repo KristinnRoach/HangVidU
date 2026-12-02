@@ -1056,6 +1056,10 @@ export class CallHandshakeController {
       return;
     }
     this.clearOutgoingCallTracking();
+    publish('evt:call:invite:handled', {
+      call: state.call,
+      response: 'accepted',
+    });
     this.incomingAcceptanceAbortController?.abort();
     const abortController = new AbortController();
     this.incomingAcceptanceAbortController = abortController;
@@ -1185,6 +1189,10 @@ export class CallHandshakeController {
     if (!state || state.direction !== 'incoming' || !svc) return;
     this.clearOutgoingCallTracking();
     this.setHandshakeState(null);
+    publish('evt:call:invite:handled', {
+      call: state.call,
+      response: 'declined',
+    });
     svc
       .respondToIncomingCallInvite({
         callInviteId: state.call.callInviteId,

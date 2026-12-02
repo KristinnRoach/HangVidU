@@ -24,6 +24,7 @@ import {
   NATIVE_RINGER_SESSION_PATTERN,
   approveNativeRingerPairing,
   getNativeRingerPairingSession,
+  markNativeRingerDevice,
 } from '@push';
 import { useI18n } from '@shared/i18n';
 
@@ -151,6 +152,7 @@ export function NativeRingerPairingDialog() {
 
     try {
       const result = await approveNativeRingerPairing(active.id);
+      markNativeRingerDevice();
       const currentActive = activeSession();
       if (
         seq !== requestSeq ||

@@ -3,6 +3,10 @@ import {
   handleCommand,
   subscribe,
 } from '@shared/events/index.js';
+import {
+  consumeNativeRingerUrlMarker,
+  markNativeRinger,
+} from '@shared/native-ringer-device';
 import { createSingleFlightSetup } from '@shared/utils/create-single-flight-setup.js';
 import {
   getPushNotifications,
@@ -22,6 +26,21 @@ export {
   approveNativeRingerPairing,
   getNativeRingerPairingSession,
 } from './native-ringer-pairing';
+
+// Re-registers the push subscription so the backend learns this browser now
+// sits on a phone with the Android Ringer. Login registration also sends it.
+function reRegisterIfEnabled() {
+  const push = getPushNotifications();
+  if (!push?.isEnabled) return;
+  push.enable().catch((e) => {
+    console.warn('[Push Notifications] re-register failed:', e);
+  });
+}
+
+/** Called when Ringer pairing is approved in this browser. */
+export function markNativeRingerDevice() {
+  if (markNativeRinger()) reRegisterIfEnabled();
+}
 
 async function dismissAllNotifications() {
   try {
@@ -149,6 +168,14 @@ export const setup = createSingleFlightSetup({
     );
 
     subscribe(
+      'evt:call:invite:handled',
+      (event) => {
+        void getPushNotifications()?.sendCallHandled(event);
+      },
+      { signal },
+    );
+
+    subscribe(
       'evt:conversation:message:sent',
       (message) => {
         getPushNotifications()
@@ -161,7 +188,9 @@ export const setup = createSingleFlightSetup({
     );
   },
   start: async () => {
+    const markedFromUrl = consumeNativeRingerUrlMarker();
     await initPushNotifications();
+    if (markedFromUrl) reRegisterIfEnabled();
     if (
       typeof document !== 'undefined' &&
       document.visibilityState === 'visible'

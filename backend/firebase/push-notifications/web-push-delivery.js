@@ -30,8 +30,17 @@ function getPushUrgency(type) {
 
 /**
  * Sends a normalized push payload to all stored subscriptions for one user.
+ *
+ * `skipNativeRingerDevices` (a promise, so other subscriptions don't wait on
+ * it) resolves true once the Android Ringer has taken the call push. Browsers
+ * on that phone (`deviceInfo.nativeRinger`) are then skipped so they don't show
+ * a second call alert; if the Ringer push failed they still get it.
  */
-async function sendWebPushToUser(userId, payload) {
+async function sendWebPushToUser(
+  userId,
+  payload,
+  { skipNativeRingerDevices = Promise.resolve(false) } = {},
+) {
   ensureWebPushConfigured();
 
   const db = getDatabase();
@@ -71,10 +80,18 @@ async function sendWebPushToUser(userId, payload) {
   const payloadJson = JSON.stringify(payload);
   const successKeys = [];
   const staleKeys = [];
+  const skippedKeys = [];
   const failureDetails = [];
 
   await Promise.all(
     entries.map(async ([key, value]) => {
+      if (
+        value.deviceInfo?.nativeRinger === true &&
+        (await skipNativeRingerDevices)
+      ) {
+        skippedKeys.push(key);
+        return;
+      }
       try {
         await webpush.sendNotification(value.subscription, payloadJson, {
           TTL: getPushTtlSeconds(payload.data?.type),
@@ -122,7 +139,7 @@ async function sendWebPushToUser(userId, payload) {
   const failureCount = failureDetails.length;
 
   console.log(
-    `[Push] Sent to ${userId} — success: ${successCount}, failed: ${failureCount}`,
+    `[Push] Sent to ${userId} — success: ${successCount}, failed: ${failureCount}, skipped for Ringer: ${skippedKeys.length}`,
   );
   if (failureDetails.length > 0) {
     console.warn('[Push] Delivery failure details:', {
@@ -144,6 +161,7 @@ async function sendWebPushToUser(userId, payload) {
     totalSubscriptions: entries.length,
     successCount,
     failureCount,
+    skippedCount: skippedKeys.length,
     failures: failureDetails.map((failure) => ({
       subscriptionKey: maskSubscriptionKey(failure.key),
       statusCode: failure.statusCode || null,
