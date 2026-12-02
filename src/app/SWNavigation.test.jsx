@@ -287,6 +287,25 @@ describe('SWNavigation', () => {
 
       expect(mocks.publish).not.toHaveBeenCalled();
 
+      consumer({
+        targetURL: 'http://localhost:3000/?call=1&conversationId=room-1',
+      });
+
+      expect(mocks.publish).toHaveBeenCalledTimes(1);
+
+      unmount();
+    });
+
+    it('only focuses the open app on a plain app launch', () => {
+      const { unmount } = render(() => <SWNavigation />);
+
+      // jsdom only implements hash navigation, so a hash shows whether the
+      // launch navigated.
+      consumer({ targetURL: `${window.location.origin}/#launched` });
+
+      expect(window.location.hash).toBe('');
+      expect(mocks.publish).not.toHaveBeenCalled();
+
       unmount();
     });
   });

@@ -137,15 +137,21 @@ export default function SWNavigation(props: Props = {}) {
 
   // With launch_handler focus-existing, a launch into the already-open app
   // arrives here instead of reloading it. Links this component can't route
-  // (pairing, room links, ...) still navigate as before.
+  // (pairing, room links, ...) still navigate as before; a plain app launch
+  // (icon or shortcut) only focuses the open app.
   onMount(() => {
     const launchQueue = (window as WindowWithLaunchQueue).launchQueue;
     if (!launchQueue) return;
     // The launch that loaded this page is handled from its URL already.
-    const loadedUrl = performance.getEntriesByType?.('navigation')[0]?.name;
+    let loadedUrl = performance.getEntriesByType?.('navigation')[0]?.name;
     launchQueue.setConsumer((params) => {
-      if (!params.targetURL || params.targetURL === loadedUrl) return;
+      if (!params.targetURL) return;
+      if (params.targetURL === loadedUrl) {
+        loadedUrl = undefined;
+        return;
+      }
       const url = new URL(params.targetURL);
+      if (!url.search) return;
       if (url.searchParams.get(NATIVE_RINGER_URL_PARAM) === '1') {
         markNativeRinger();
       }
