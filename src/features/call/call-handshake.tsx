@@ -45,6 +45,9 @@ type CallHandshakeContextValue = {
   ) => Promise<void>;
   hangUp: () => void;
 
+  /** True while an app load opened from an Answer action is still joining the
+   * call, so the normal UI doesn't flash first. */
+  answeringOnLoad: Accessor<boolean>;
   /** Local media for the active call; undefined while idle or connecting. */
   media: Accessor<CallMedia | undefined>;
   inviteOutcome: Accessor<InviteOutcome | null>;
@@ -60,6 +63,9 @@ type CallHandshakeContextValue = {
 };
 
 const CallHandshakeContext = createContext<CallHandshakeContextValue>();
+// Fallback if the answered invite never arrives (expired or already handled).
+const ANSWER_ON_LOAD_TIMEOUT_MS = 10_000;
+
 type IncomingCallNotificationOpenedPayload = IncomingCallNotificationDetails & {
   accept?: boolean;
 };
@@ -147,6 +153,7 @@ export function CallHandshakeProvider(props: ParentProps) {
   );
   const [reconnectStatus, setReconnectStatus] =
     createSignal<CallReconnectStatus>('connected');
+  const [answeringOnLoad, setAnsweringOnLoad] = createSignal(false);
   let releaseReloadHold: (() => void) | undefined;
 
   createScreenWakeLock(
@@ -233,6 +240,7 @@ export function CallHandshakeProvider(props: ParentProps) {
     joinRoomLink: controller.joinRoomLink,
     // Wrap so a click handler's MouseEvent can't leak in as the hangUp reason.
     hangUp: () => controller.hangUp('user'),
+    answeringOnLoad,
     media,
     inviteOutcome,
     reconnectStatus,
@@ -291,6 +299,26 @@ export function CallHandshakeProvider(props: ParentProps) {
         ? (initialNotificationDetails?.callInviteId ?? null)
         : null,
     );
+    const initialAcceptCallInviteId = wantAcceptCallInviteId();
+    if (initialAcceptCallInviteId) {
+      setAnsweringOnLoad(true);
+      const timeoutId = setTimeout(
+        () => setAnsweringOnLoad(false),
+        ANSWER_ON_LOAD_TIMEOUT_MS,
+      );
+      onCleanup(() => clearTimeout(timeoutId));
+      createEffect(() => {
+        if (!answeringOnLoad()) return;
+        const signedOut =
+          auth.isAuthInitialized() && !auth.isLoggedIn() && !auth.isLoggingIn();
+        const stillAnswering =
+          wantAcceptCallInviteId() === initialAcceptCallInviteId ||
+          handshakeState()?.direction === 'accepting';
+        if (signedOut || p2p.state() !== 'idle' || !stillAnswering) {
+          setAnsweringOnLoad(false);
+        }
+      });
+    }
     if (hasAcceptMarker) {
       // Strip the marker so a reload/back doesn't re-trigger the accept.
       params.delete('accept');
