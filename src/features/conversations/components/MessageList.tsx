@@ -13,6 +13,7 @@ import { useI18n } from '@shared/i18n';
 import { reactions } from '@lib/reactions/solid/solid.js';
 import Button from '@components/Button';
 import Dialog from '@components/dialogs/Dialog';
+import { Spinner } from '@components/Spinner';
 import { downloadUrl } from '@lib/utils/download-url.js';
 import { detectDoubleClick } from '@shared/utils/ui-utils/detectDoubleClick.js';
 
@@ -326,7 +327,7 @@ function formatCallDuration(durationSeconds: number): string {
     : `${minutes}:${String(seconds).padStart(2, '0')}`;
 }
 
-function FileAttachment(props: {
+export function FileAttachment(props: {
   file: MessageAttachment;
   url: string | null;
   onImageLoad: () => void;
@@ -338,6 +339,9 @@ function FileAttachment(props: {
     Boolean(props.url?.startsWith('blob:')) && isImageAttachment(props.file);
 
   const [previewOpen, setPreviewOpen] = createSignal(false);
+  // Downloads are fetched in full before the browser shows anything, so
+  // without this a slow device invites repeat taps and duplicate prompts.
+  const [downloading, setDownloading] = createSignal(false);
 
   async function downloadAttachment() {
     if (props.url?.startsWith('blob:')) {
@@ -360,9 +364,13 @@ function FileAttachment(props: {
   }
 
   function download() {
-    void downloadAttachment().catch((error) => {
-      console.warn('[conversation] failed to download attachment', error);
-    });
+    if (downloading()) return;
+    setDownloading(true);
+    void downloadAttachment()
+      .catch((error) => {
+        console.warn('[conversation] failed to download attachment', error);
+      })
+      .finally(() => setDownloading(false));
   }
 
   return (
@@ -374,7 +382,7 @@ function FileAttachment(props: {
           onOpenChange={setPreviewOpen}
           title={props.file.fileName}
           footer={
-            <Button onClick={download}>
+            <Button onClick={download} loading={downloading()}>
               <Download size={16} aria-hidden='true' />
               {t('shared.download')}
             </Button>
@@ -423,17 +431,27 @@ function FileAttachment(props: {
           download={props.file.fileName}
           class={styles.fileMessageName}
           title={props.file.fileName}
+          aria-busy={downloading() || undefined}
           onClick={(event) => {
             event.preventDefault();
             download();
           }}
         >
           {displayAttachmentFileName(props.file.fileName)}
-          <Download
-            size={14}
-            aria-hidden='true'
-            class={styles.fileMessageDownloadIcon}
-          />
+          <Show
+            when={downloading()}
+            fallback={
+              <Download
+                size={14}
+                aria-hidden='true'
+                class={styles.fileMessageDownloadIcon}
+              />
+            }
+          >
+            <span class={`${styles.fileMessageDownloadIcon} inline-flex`}>
+              <Spinner size='14px' label={t('shared.downloading')} />
+            </span>
+          </Show>
         </a>
         <span class={styles.fileMessageSize}>
           ({formatFileSize(props.file.fileSize)})
