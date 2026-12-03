@@ -91,7 +91,7 @@ export default function MainContent() {
 
   const headerVisible = createAutoHide(3000, () => p2p.state() !== 'idle');
 
-  const { media: callMedia } = useCallHandshake();
+  const { media: callMedia, answeringOnLoad } = useCallHandshake();
   const showAuthenticatedUi = createMemo(() => isLoggedIn() && !isLoggingOut());
 
   createEffect(() => {
@@ -112,7 +112,8 @@ export default function MainContent() {
   return (
     <div class={mainStyles.layoutWrapper}>
       <LoadBoundary
-        loading={!isAuthInitialized()}
+        // Opened from an Answer action: keep the spinner until the call view.
+        loading={!isAuthInitialized() || answeringOnLoad()}
         fallback={
           <div class={mainStyles.loading}>
             <Spinner />

@@ -21,6 +21,20 @@
     <link rel="preconnect" href="https://apis.google.com" />
     <link rel="stylesheet" href="/src/styles/main.css" />
     <link rel="icon" href="/favicon.ico" />
+    <!-- #static-home is for crawlers and no-JS only; hide it so it doesn't
+         flash before the app mounts. -->
+    <style>
+      #static-home {
+        display: none !important;
+      }
+    </style>
+    <noscript>
+      <style>
+        #static-home {
+          display: flex !important;
+        }
+      </style>
+    </noscript>
   </head>
   <body>
     <!-- Static content for crawlers/no-JS (Google OAuth homepage verification); removed when the app mounts -->

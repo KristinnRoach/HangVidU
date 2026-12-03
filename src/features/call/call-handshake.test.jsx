@@ -65,7 +65,12 @@ vi.mock('@auth', () => ({
   getAuthProviderProfileSeed: vi.fn(() => null),
   getAuthState: vi.fn(() => ({ isLoggedIn: false })),
   getLoggedInUserToken: vi.fn(() => null),
-  useAuth: () => ({ user: (...args) => mocks.user(...args) }),
+  useAuth: () => ({
+    user: (...args) => mocks.user(...args),
+    isAuthInitialized: () => mocks.authInitialized?.() ?? false,
+    isLoggedIn: () => Boolean(mocks.user()),
+    isLoggingIn: () => false,
+  }),
 }));
 vi.mock('@shared/events/index.js', () => ({
   publish: (...args) => mocks.publish(...args),
@@ -356,8 +361,10 @@ describe('CallHandshakeProvider', () => {
       });
     });
 
+    let answeringOnLoad;
     function IncomingObserver() {
       const handshake = useCallHandshake();
+      answeringOnLoad = handshake.answeringOnLoad;
       createEffect(() => {
         const incoming = handshake.incomingCall();
         if (incoming) seenIncomingCalls.push(incoming);
@@ -376,11 +383,45 @@ describe('CallHandshakeProvider', () => {
       new URLSearchParams(window.location.search).get('accept'),
     ).toBeNull();
     expect(mocks.acceptIncoming).not.toHaveBeenCalled();
+    expect(answeringOnLoad()).toBe(true);
 
     setUser({ uid: 'u1' });
 
     expect(callOrder).toEqual(['init', 'show', 'accept']);
     expect(seenIncomingCalls).toEqual([]);
+    // Still joining: the app keeps its loading spinner instead of its UI.
+    expect(answeringOnLoad()).toBe(true);
+
+    // The acceptance failed: show the normal UI.
+    mocks.controllerOptions.onStateChange(null);
+    expect(answeringOnLoad()).toBe(false);
+  });
+
+  it('stops waiting to answer when the app loads signed out', () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/?call=1&conversationId=room-1&callInviteId=call-invite-1&callerId=caller-1&accept=1',
+    );
+    mocks.user = () => null;
+    const [authInitialized, setAuthInitialized] = createSignal(false);
+    mocks.authInitialized = authInitialized;
+
+    let answeringOnLoad;
+    function Observer() {
+      answeringOnLoad = useCallHandshake().answeringOnLoad;
+      return null;
+    }
+    render(() => (
+      <CallHandshakeProvider>
+        <Observer />
+      </CallHandshakeProvider>
+    ));
+
+    expect(answeringOnLoad()).toBe(true);
+    setAuthInitialized(true);
+    expect(answeringOnLoad()).toBe(false);
+    mocks.authInitialized = undefined;
   });
 
   it('auto-accepts evt:call:notification:opened with accept=true without flashing the incoming dialog', () => {
