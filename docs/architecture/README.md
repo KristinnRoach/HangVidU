@@ -97,6 +97,8 @@ override it. CSS Modules are unlayered and beat layered utilities: do not combin
 them as competing styling systems on the same element. Migrate a component fully,
 then remove its module/global rules and tokens that have no remaining consumers.
 Keep necessary dynamic values local; do not recreate a parallel theme with literals.
+Preflight (in `base`) makes `svg` and `img` `display: block`; icons meant to sit
+in a line of text need `inline-block`.
 
 `components/dialogs/Dialog.tsx` and `components/TextField.tsx` wrap
 [Kobalte](https://kobalte.dev) primitives for focus, keyboard, dismissal, and aria
