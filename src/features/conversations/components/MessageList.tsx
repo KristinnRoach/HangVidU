@@ -448,7 +448,7 @@ export function FileAttachment(props: {
               />
             }
           >
-            <span class={`${styles.fileMessageDownloadIcon} inline-flex`}>
+            <span class={styles.fileMessageDownloadIcon}>
               <Spinner size='14px' label={t('shared.downloading')} />
             </span>
           </Show>
