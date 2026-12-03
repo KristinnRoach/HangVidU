@@ -1,6 +1,7 @@
-import { onCleanup } from 'solid-js';
+import { Show, onCleanup } from 'solid-js';
 import { Paperclip } from 'lucide-solid';
 import { useI18n } from '@shared/i18n';
+import { Spinner } from '@components/Spinner';
 import { isIOSOrAndroidDevice } from '@lib/utils/detect-device.js';
 import { keepVirtualKeyboardOpenOnTap } from '@shared/utils/ui-utils/keepVirtualKeyboardOpenOnTap.js';
 import {
@@ -87,9 +88,15 @@ export function Composer(props: ComposerProps) {
         aria-label={t('conversation.attach_file')}
         title={t('conversation.attach_file')}
         disabled={busy()}
+        aria-busy={state.preparingFile || undefined}
         onClick={() => fileInputEl?.click()}
       >
-        <Paperclip size={20} aria-hidden='true' />
+        <Show
+          when={state.preparingFile}
+          fallback={<Paperclip size={20} aria-hidden='true' />}
+        >
+          <Spinner size='20px' label={t('shared.sending')} />
+        </Show>
       </button>
       <textarea
         autofocus

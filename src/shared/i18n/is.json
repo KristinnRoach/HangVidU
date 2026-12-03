@@ -16,6 +16,7 @@
   "shared.dismiss": "Hunsa",
   "shared.toast_region": "Tilkynningar ({hotkey})",
   "shared.download": "Sækja",
+  "shared.downloading": "Sæki...",
   "shared.enable": "Virkja",
   "call.incoming": "{name} hringir...",
   "call.accept": "Svara",

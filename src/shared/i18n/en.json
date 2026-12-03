@@ -16,6 +16,7 @@
   "shared.dismiss": "Dismiss",
   "shared.toast_region": "Notifications ({hotkey})",
   "shared.download": "Download",
+  "shared.downloading": "Downloading...",
   "shared.enable": "Enable",
   "call.incoming": "{name} is calling...",
   "call.accept": "Accept",
