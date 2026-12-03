@@ -7,7 +7,7 @@
   "scripts": {
     "predev": "pnpm migrate:local",
     "dev": "wrangler dev --env-file .dev.vars --var APP_ENV:development --port 8788 --persist-to .wrangler/state --local-protocol https --https-cert-path ../../.certs/localhost.pem --https-key-path ../../.certs/localhost-key.pem",
-    "deploy": "wrangler deploy",
+    "deploy": "wrangler deploy --tag $(git rev-parse --short HEAD)",
     "typecheck": "tsc --noEmit",
     "test": "vp test --run",
     "migrate:local": "wrangler d1 migrations apply hangvidu-data --local --persist-to .wrangler/state",

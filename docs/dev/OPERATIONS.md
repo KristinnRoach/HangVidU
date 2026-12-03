@@ -13,6 +13,8 @@ Neither command applies remote D1 migrations. For schema changes, keep migration
 
 `vpr deploy:all` (and `deploy:all:skip-tests`) deploys all of Firebase, including functions and rules, but not Cloudflare. `vpr deploy:fb:db` and `vpr deploy:fb:functions` deploy only rules or functions.
 
+To see which commit is live, compare these shas with `origin/main`. Hosting: the production JS contains the release name `hangvidu@<version>+<sha>` (`curl -s https://hangvidu.com/` lists the scripts; grep each for `hangvidu@`). Worker: `wrangler deployments list` in `backend/cloudflare` lists the newest deployment last; its version `Tag` is the sha. Functions and rules deploys record no commit.
+
 Compat tests prepare Playwright browsers automatically. For other browser tests, run `vpr setup:browsers` on a fresh machine or after a Playwright upgrade.
 
 - The `firebase` CLI is the `firebase-tools` devDependency, kept current by Dependabot. Scripts resolve it from `node_modules/.bin`; run it ad hoc with `vp exec firebase`. Ignore the CLI's `npm install -g` update hint. `re2` builds are denied in `pnpm-workspace.yaml`: it's an optional `superstatic` dependency that only the hosting emulator uses.
