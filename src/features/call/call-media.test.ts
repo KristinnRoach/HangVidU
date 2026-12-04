@@ -480,6 +480,10 @@ describe('call media', () => {
           deviceId: 'facetime-camera',
           ...(reportsFacingMode ? { facingMode: 'user' } : {}),
         });
+        backCamera.getSettings = () => ({
+          deviceId: 'iphone-camera',
+          ...(reportsFacingMode ? { facingMode: 'environment' } : {}),
+        });
         navigator.mediaDevices.enumerateDevices = vi.fn(async () => [
           createVideoDevice('facetime-camera', 'facetime-group'),
           createVideoDevice('iphone-camera', 'iphone-group'),
@@ -502,13 +506,10 @@ describe('call media', () => {
           PRIMARY_VIDEO_SLOT_ID,
           backCamera,
         );
+        expect(media.rearCamera()).toBe(reportsFacingMode);
         expect(camera.stop).toHaveBeenCalledOnce();
 
         const frontCamera = createTrack('video');
-        backCamera.getSettings = () => ({
-          deviceId: 'iphone-camera',
-          ...(reportsFacingMode ? { facingMode: 'environment' } : {}),
-        });
         getUserMedia.mockResolvedValue(createStream([frontCamera]));
 
         await media.switchCamera();
@@ -524,6 +525,7 @@ describe('call media', () => {
           PRIMARY_VIDEO_SLOT_ID,
           frontCamera,
         );
+        expect(media.rearCamera()).toBe(false);
         expect(backCamera.stop).toHaveBeenCalledOnce();
 
         if (reportsFacingMode) {
@@ -1453,6 +1455,30 @@ describe('face mask lifecycle', () => {
     expect(room.localStream.getVideoTracks()).toEqual([camera]);
     expect(media.faceMaskError()).toBe('Model unavailable');
     expect(media.cameraPending()).toBe(false);
+    dispose();
+  });
+
+  it('keeps rearCamera true while a face mask is previewed and applied on a rear camera', async () => {
+    const { camera, filtered, room, media, dispose } = setup();
+    camera.getSettings = () => ({ facingMode: 'environment' });
+    // Re-sync after mutating the stub track's facingMode.
+    room.localStream.dispatch('addtrack');
+    expect(media.rearCamera()).toBe(true);
+
+    const pending = media.toggleFaceMask();
+    await Promise.resolve();
+    expect(media.faceMaskPreview()).toBeDefined();
+    expect(media.rearCamera()).toBe(true);
+
+    media.applyFaceMask();
+    await pending;
+    expect(room.localStream.getVideoTracks()).toEqual([filtered]);
+    expect(filtered.getSettings()).toEqual({});
+    expect(media.rearCamera()).toBe(true);
+
+    await media.toggleFaceMask();
+    expect(room.localStream.getVideoTracks()).toEqual([camera]);
+    expect(media.rearCamera()).toBe(true);
     dispose();
   });
 });

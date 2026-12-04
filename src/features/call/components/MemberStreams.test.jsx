@@ -9,6 +9,8 @@ vi.mock('@shared/p2p-context.js', () => ({
 }));
 
 const { MemberStreams } = await import('./MemberStreams');
+const { default: participantStyles } =
+  await import('./ParticipantMedia.module.css');
 
 // Minimal CallMedia stand-in: only the accessors MemberStreams reads.
 const fakeMedia = {
@@ -17,17 +19,12 @@ const fakeMedia = {
 };
 
 class FakeTrack extends EventTarget {
-  constructor(kind, { facingMode } = {}) {
+  constructor(kind) {
     super();
     this.kind = kind;
     this.enabled = true;
     this.muted = false;
     this.readyState = 'live';
-    this.facingMode = facingMode;
-  }
-
-  getSettings() {
-    return this.facingMode ? { facingMode: this.facingMode } : {};
   }
 }
 
@@ -238,16 +235,13 @@ describe('MemberStreams', () => {
     expect(container.querySelector('video').muted).toBe(true);
   });
 
-  it('keeps the local face-mask outline mirroring in sync with camera facingMode', () => {
+  it('mirrors front-camera self-preview and outline, but not rear cameras or screen shares', () => {
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
-    const local = new FakeStream([
-      new FakeTrack('video', { facingMode: 'user' }),
-    ]);
-    const [localStream, setLocalStream] = createSignal(local, {
-      equals: false,
-    });
+    const local = new FakeStream([new FakeTrack('video')]);
+    const [rearCamera, setRearCamera] = createSignal(false);
+    const [screenSharing, setScreenSharing] = createSignal(false);
     mocks.p2p = {
-      localStream,
+      localStream: () => local,
       memberCount: () => 2,
       memberPresence: () => [],
       remoteMemberStreams: () => [],
@@ -257,6 +251,8 @@ describe('MemberStreams', () => {
       <MemberStreams
         media={{
           ...fakeMedia,
+          rearCamera,
+          screenSharing,
           faceMaskCapturing: () => true,
           faceMaskCaptureTrack: () => undefined,
           faceMaskOutline: () => true,
@@ -267,11 +263,18 @@ describe('MemberStreams', () => {
       />
     ));
 
+    const surface = container.querySelector('video').parentElement;
     const outline = () => container.querySelector('svg polygon').parentElement;
+    expect(surface.classList.contains(participantStyles.mirrored)).toBe(true);
     expect(outline().style.transform).toBe('scaleX(-1)');
 
-    local.tracks = [new FakeTrack('video', { facingMode: 'environment' })];
-    setLocalStream(local);
+    setRearCamera(true);
+    expect(surface.classList.contains(participantStyles.mirrored)).toBe(false);
+    expect(outline().style.transform).toBe('');
+
+    setRearCamera(false);
+    setScreenSharing(true);
+    expect(surface.classList.contains(participantStyles.mirrored)).toBe(false);
     expect(outline().style.transform).toBe('');
   });
 });

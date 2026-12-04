@@ -34,6 +34,7 @@ const mocks = vi.hoisted(() => ({
     cameraOn: () => true,
     cameraPending: () => false,
     cameraSwitchAvailable: () => false,
+    rearCamera: () => false,
     screenShareAvailable: () => false,
     screenSharing: () => false,
     setMicEnabled: vi.fn<CallMedia['setMicEnabled']>(async () => {}),

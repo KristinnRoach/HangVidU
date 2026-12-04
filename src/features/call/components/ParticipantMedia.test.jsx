@@ -13,16 +13,11 @@ import { ParticipantMedia } from './ParticipantMedia';
 import styles from './ParticipantMedia.module.css';
 
 class FakeTrack extends EventTarget {
-  constructor(kind, { muted = false, facingMode } = {}) {
+  constructor(kind, { muted = false } = {}) {
     super();
     this.kind = kind;
     this.muted = muted;
     this.readyState = 'live';
-    this.facingMode = facingMode;
-  }
-
-  getSettings() {
-    return this.facingMode ? { facingMode: this.facingMode } : {};
   }
 }
 
@@ -379,43 +374,21 @@ describe('ParticipantMedia', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('mirrors front/default self-preview, but not rear cameras, screen shares, or remote video', () => {
+  it('applies the mirrored surface class when mirrored is enabled', () => {
     const stream = new FakeStream([new FakeTrack('video')]);
-    const [localStream, setLocalStream] = createSignal(stream, {
-      equals: false,
-    });
-    const [screenShare, setScreenShare] = createSignal(false);
+    const [mirrored, setMirrored] = createSignal(true);
     const { container } = render(() => (
       <ParticipantMedia
-        stream={localStream()}
+        stream={stream}
         variant='self-preview'
-        screenShare={screenShare()}
+        mirrored={mirrored()}
       />
     ));
     const surface = container.firstElementChild;
 
     expect(surface.classList.contains(styles.mirrored)).toBe(true);
 
-    setScreenShare(true);
+    setMirrored(false);
     expect(surface.classList.contains(styles.mirrored)).toBe(false);
-
-    setScreenShare(false);
-    expect(surface.classList.contains(styles.mirrored)).toBe(true);
-
-    stream.tracks = [new FakeTrack('video', { facingMode: 'environment' })];
-    setLocalStream(stream);
-    expect(surface.classList.contains(styles.mirrored)).toBe(false);
-
-    stream.tracks = [new FakeTrack('video', { facingMode: 'user' })];
-    setLocalStream(stream);
-    expect(surface.classList.contains(styles.mirrored)).toBe(true);
-
-    cleanup();
-    const { container: remoteContainer } = render(() => (
-      <ParticipantMedia stream={new FakeStream([new FakeTrack('video')])} />
-    ));
-    expect(
-      remoteContainer.firstElementChild.classList.contains(styles.mirrored),
-    ).toBe(false);
   });
 });
