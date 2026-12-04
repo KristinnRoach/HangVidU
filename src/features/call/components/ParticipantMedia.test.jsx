@@ -10,6 +10,7 @@ import {
 } from 'vite-plus/test';
 
 import { ParticipantMedia } from './ParticipantMedia';
+import styles from './ParticipantMedia.module.css';
 
 class FakeTrack extends EventTarget {
   constructor(kind, { muted = false } = {}) {
@@ -371,5 +372,23 @@ describe('ParticipantMedia', () => {
     await Promise.resolve();
     expect(container.querySelector('button')).toBeNull();
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('applies the mirrored surface class when mirrored is enabled', () => {
+    const stream = new FakeStream([new FakeTrack('video')]);
+    const [mirrored, setMirrored] = createSignal(true);
+    const { container } = render(() => (
+      <ParticipantMedia
+        stream={stream}
+        variant='self-preview'
+        mirrored={mirrored()}
+      />
+    ));
+    const surface = container.firstElementChild;
+
+    expect(surface.classList.contains(styles.mirrored)).toBe(true);
+
+    setMirrored(false);
+    expect(surface.classList.contains(styles.mirrored)).toBe(false);
   });
 });

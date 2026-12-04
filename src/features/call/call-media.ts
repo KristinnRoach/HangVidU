@@ -57,6 +57,7 @@ export type CallMedia = {
   cameraOn: Accessor<boolean>;
   cameraPending: Accessor<boolean>;
   cameraSwitchAvailable: Accessor<boolean>;
+  rearCamera: Accessor<boolean>;
   screenShareAvailable: Accessor<boolean>;
   screenSharing: Accessor<boolean>;
   setMicEnabled: (enabled: boolean) => Promise<void>;
@@ -104,6 +105,7 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
   const [cameraOn, setCameraOn] = createSignal(false);
   const [cameraPending, setCameraPending] = createSignal(false);
   const [cameraSwitchAvailable, setCameraSwitchAvailable] = createSignal(false);
+  const [rearCamera, setRearCamera] = createSignal(false);
   const [screenSharing, setScreenSharing] = createSignal(false);
   trackSendQuality(p2p, screenSharing);
   // hide screen-share on mobile — getDisplayMedia exists on iOS but
@@ -457,6 +459,12 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
   navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange);
   document.addEventListener('visibilitychange', recoverMicrophone);
 
+  const activeCameraTrack = () =>
+    maskCamera ??
+    localStream()
+      ?.getVideoTracks()
+      .find((track) => track.readyState === 'live');
+
   const syncTrackState = () => {
     const stream = localStream();
     const audioTracks = stream?.getAudioTracks() ?? [];
@@ -466,6 +474,9 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
     );
     setCameraOn(
       videoTracks.some((track) => track.readyState === 'live' && track.enabled),
+    );
+    setRearCamera(
+      activeCameraTrack()?.getSettings?.().facingMode === 'environment',
     );
   };
 
@@ -737,11 +748,7 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
     const room = p2p.room();
     if (!room) throw new Error('Cannot switch camera without an active room');
 
-    const currentTrack =
-      maskCamera ??
-      localStream()
-        ?.getVideoTracks()
-        .find((track) => track.readyState === 'live');
+    const currentTrack = activeCameraTrack();
     if (!currentTrack) throw new Error('Cannot switch an inactive camera');
 
     setCameraPending(true);
@@ -988,6 +995,7 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
     cameraOn,
     cameraPending,
     cameraSwitchAvailable,
+    rearCamera,
     screenShareAvailable,
     screenSharing,
     setMicEnabled,

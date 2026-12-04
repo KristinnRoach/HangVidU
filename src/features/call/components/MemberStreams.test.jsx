@@ -9,6 +9,8 @@ vi.mock('@shared/p2p-context.js', () => ({
 }));
 
 const { MemberStreams } = await import('./MemberStreams');
+const { default: participantStyles } =
+  await import('./ParticipantMedia.module.css');
 
 // Minimal CallMedia stand-in: only the accessors MemberStreams reads.
 const fakeMedia = {
@@ -231,5 +233,48 @@ describe('MemberStreams', () => {
     ));
 
     expect(container.querySelector('video').muted).toBe(true);
+  });
+
+  it('mirrors front-camera self-preview and outline, but not rear cameras or screen shares', () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const local = new FakeStream([new FakeTrack('video')]);
+    const [rearCamera, setRearCamera] = createSignal(false);
+    const [screenSharing, setScreenSharing] = createSignal(false);
+    mocks.p2p = {
+      localStream: () => local,
+      memberCount: () => 2,
+      memberPresence: () => [],
+      remoteMemberStreams: () => [],
+    };
+
+    const { container } = render(() => (
+      <MemberStreams
+        media={{
+          ...fakeMedia,
+          rearCamera,
+          screenSharing,
+          faceMaskCapturing: () => true,
+          faceMaskCaptureTrack: () => undefined,
+          faceMaskOutline: () => true,
+          faceMaskCaptureReady: () => true,
+          remoteCaptureAvailable: () => false,
+        }}
+        remoteAudioMuted={false}
+      />
+    ));
+
+    const surface = container.querySelector('video').parentElement;
+    const outline = () => container.querySelector('svg polygon').parentElement;
+    expect(surface.classList.contains(participantStyles.mirrored)).toBe(true);
+    expect(outline().style.transform).toBe('scaleX(-1)');
+
+    setRearCamera(true);
+    expect(surface.classList.contains(participantStyles.mirrored)).toBe(false);
+    expect(outline().style.transform).toBe('');
+
+    setRearCamera(false);
+    setScreenSharing(true);
+    expect(surface.classList.contains(participantStyles.mirrored)).toBe(false);
+    expect(outline().style.transform).toBe('');
   });
 });

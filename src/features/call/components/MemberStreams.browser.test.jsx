@@ -60,6 +60,7 @@ it('fills adjoining group tiles with cameras and contains screen shares', () => 
 it('uses the first cell for the same self-preview in wide four-person calls', () => {
   const local = new MediaStream();
   const [sharing, setSharing] = createSignal(false);
+  const [rearCamera, setRearCamera] = createSignal(false);
   const [capturing, setCapturing] = createSignal(false);
   const [peers, setPeers] = createSignal(
     ['a', 'b', 'c'].map((memberId) => ({
@@ -76,6 +77,7 @@ it('uses the first cell for the same self-preview in wide four-person calls', ()
   const media = {
     cameraOn: () => false,
     micOn: () => false,
+    rearCamera,
     screenSharing: sharing,
     faceMaskCapturing: capturing,
     faceMaskCaptureTrack: () => undefined,
@@ -112,8 +114,14 @@ it('uses the first cell for the same self-preview in wide four-person calls', ()
 
   setSharing(true);
   expect(getComputedStyle(self).objectFit).toBe('contain');
+  expect(getComputedStyle(self).transform).toBe('none');
   setSharing(false);
   expect(getComputedStyle(self).objectFit).toBe('cover');
+  expect(getComputedStyle(self).transform).toBe('matrix(-1, 0, 0, 1, 0, 0)');
+  setRearCamera(true);
+  expect(getComputedStyle(self).transform).toBe('none');
+  setRearCamera(false);
   setCapturing(true);
   expect(getComputedStyle(self).objectFit).toBe('contain');
+  expect(getComputedStyle(self).transform).toBe('matrix(-1, 0, 0, 1, 0, 0)');
 });

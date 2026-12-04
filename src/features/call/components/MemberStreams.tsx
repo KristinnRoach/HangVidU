@@ -17,6 +17,8 @@ type MemberStreamsProps = {
 export function MemberStreams(props: MemberStreamsProps) {
   const p2p = useP2PContext();
   const isGroup = () => p2p.memberCount() > 2;
+  const selfMirrored = () =>
+    !props.media.screenSharing() && !props.media.rearCamera?.();
   // cameraOn flag published by that member via room member data
   // (undefined until their first publish → treated as camera off).
   const memberCameraOn = (memberId: string) =>
@@ -40,6 +42,7 @@ export function MemberStreams(props: MemberStreamsProps) {
           <ParticipantMedia
             stream={props.media.faceMaskPreview?.() ?? p2p.localStream()!}
             variant='self-preview'
+            mirrored={selfMirrored()}
             fillGroupSlot={isGroup() && p2p.remoteMemberStreams().length === 3}
             videoEnabled={props.media.cameraOn() || props.media.screenSharing()}
             audioEnabled={props.media.micOn()}
@@ -47,7 +50,11 @@ export function MemberStreams(props: MemberStreamsProps) {
             previewUncropped={!!props.media.faceMaskCapturing?.()}
             overlay={(aspect) => (
               <>
-                <FaceMaskOutline media={props.media} aspect={aspect} mirrored />
+                <FaceMaskOutline
+                  media={props.media}
+                  aspect={aspect}
+                  mirrored={selfMirrored()}
+                />
                 <FaceMaskFeedback media={props.media} />
               </>
             )}

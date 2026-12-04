@@ -24,6 +24,7 @@ type ParticipantMediaProps = {
   overlay?: (aspect: number) => JSX.Element;
   previewUncropped?: boolean;
   variant?: 'remote' | 'self-preview';
+  mirrored?: boolean;
   videoEnabled?: boolean;
   audioEnabled?: boolean;
   remoteAudioMuted?: boolean;
@@ -331,6 +332,7 @@ export function ParticipantMedia(props: ParticipantMediaProps) {
         [styles.groupTile!]: props.groupTile,
         [styles.fillGroupSlot!]: props.fillGroupSlot,
         [styles.selfPreview!]: variant() === 'self-preview',
+        [styles.mirrored!]: props.mirrored,
         [styles.screenShare!]: props.screenShare,
         [styles.uncropped!]: props.previewUncropped,
       }}
