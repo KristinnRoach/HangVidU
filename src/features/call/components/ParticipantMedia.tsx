@@ -21,7 +21,7 @@ import { Spinner } from '@components/Spinner';
 type ParticipantMediaProps = {
   stream: MediaStream;
   children?: JSX.Element;
-  overlay?: (aspect: number) => JSX.Element;
+  overlay?: (aspect: number, mirrored: boolean) => JSX.Element;
   previewUncropped?: boolean;
   variant?: 'remote' | 'self-preview';
   videoEnabled?: boolean;
@@ -64,6 +64,13 @@ function isReceivingStreamData(
 
   // NOTE: track.muted does NOT mean intentionally muted, that is done via track.enabled == false
   return tracks.some((track) => track.readyState !== 'ended' && !track.muted);
+}
+
+function isRearCameraStream(stream: MediaStream): boolean {
+  const track = stream
+    .getVideoTracks()
+    .find((videoTrack) => videoTrack.readyState !== 'ended');
+  return track?.getSettings?.().facingMode === 'environment';
 }
 
 export function ParticipantMedia(props: ParticipantMediaProps) {
@@ -144,6 +151,11 @@ export function ParticipantMedia(props: ParticipantMediaProps) {
   let videoWasConnected = isReceivingStreamData(props.stream, 'video');
   let audioWasConnected = isReceivingStreamData(props.stream, 'audio');
   let rebuiltVideoLayerForStream: MediaStream | undefined;
+  const [rearCamera, setRearCamera] = createSignal(
+    isRearCameraStream(props.stream),
+  );
+  const mirrored = () =>
+    variant() === 'self-preview' && !props.screenShare && !rearCamera();
   const [status, setStatus] = createSignal<MediaStatus>({
     video: trackStatus(
       props.videoEnabled ?? true,
@@ -159,6 +171,7 @@ export function ParticipantMedia(props: ParticipantMediaProps) {
     const audioConnected = isReceivingStreamData(stream, 'audio');
     if (videoConnected) videoWasConnected = true;
     if (audioConnected) audioWasConnected = true;
+    setRearCamera(isRearCameraStream(stream));
     setStatus({
       video: trackStatus(
         props.videoEnabled ?? true,
@@ -331,6 +344,7 @@ export function ParticipantMedia(props: ParticipantMediaProps) {
         [styles.groupTile!]: props.groupTile,
         [styles.fillGroupSlot!]: props.fillGroupSlot,
         [styles.selfPreview!]: variant() === 'self-preview',
+        [styles.mirrored!]: mirrored(),
         [styles.screenShare!]: props.screenShare,
         [styles.uncropped!]: props.previewUncropped,
       }}
@@ -394,7 +408,7 @@ export function ParticipantMedia(props: ParticipantMediaProps) {
       </Show>
 
       {props.children}
-      {props.overlay?.(videoAspect())}
+      {props.overlay?.(videoAspect(), mirrored())}
       <Show
         when={
           playback.playbackBlocked() &&

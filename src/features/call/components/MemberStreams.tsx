@@ -45,9 +45,13 @@ export function MemberStreams(props: MemberStreamsProps) {
             audioEnabled={props.media.micOn()}
             screenShare={props.media.screenSharing()}
             previewUncropped={!!props.media.faceMaskCapturing?.()}
-            overlay={(aspect) => (
+            overlay={(aspect, mirrored) => (
               <>
-                <FaceMaskOutline media={props.media} aspect={aspect} mirrored />
+                <FaceMaskOutline
+                  media={props.media}
+                  aspect={aspect}
+                  mirrored={mirrored}
+                />
                 <FaceMaskFeedback media={props.media} />
               </>
             )}

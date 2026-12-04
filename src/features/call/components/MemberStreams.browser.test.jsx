@@ -112,8 +112,11 @@ it('uses the first cell for the same self-preview in wide four-person calls', ()
 
   setSharing(true);
   expect(getComputedStyle(self).objectFit).toBe('contain');
+  expect(getComputedStyle(self).transform).toBe('none');
   setSharing(false);
   expect(getComputedStyle(self).objectFit).toBe('cover');
+  expect(getComputedStyle(self).transform).toBe('matrix(-1, 0, 0, 1, 0, 0)');
   setCapturing(true);
   expect(getComputedStyle(self).objectFit).toBe('contain');
+  expect(getComputedStyle(self).transform).toBe('matrix(-1, 0, 0, 1, 0, 0)');
 });

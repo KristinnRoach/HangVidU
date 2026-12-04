@@ -62,6 +62,11 @@
   overflow: hidden;
 }
 
+/* Scoped on the surface so mirroring survives the iOS video-element clone. */
+.selfPreview.mirrored .media {
+  transform: scaleX(-1);
+}
+
 /* Screen shares must show the whole window/screen, not crop-to-fill.
    Scoped on the surface (not the video) so it survives the iOS video-element
    clone in ParticipantMedia, which drops the reactive class binding. */

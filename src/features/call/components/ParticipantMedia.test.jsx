@@ -10,13 +10,19 @@ import {
 } from 'vite-plus/test';
 
 import { ParticipantMedia } from './ParticipantMedia';
+import styles from './ParticipantMedia.module.css';
 
 class FakeTrack extends EventTarget {
-  constructor(kind, { muted = false } = {}) {
+  constructor(kind, { muted = false, facingMode } = {}) {
     super();
     this.kind = kind;
     this.muted = muted;
     this.readyState = 'live';
+    this.facingMode = facingMode;
+  }
+
+  getSettings() {
+    return this.facingMode ? { facingMode: this.facingMode } : {};
   }
 }
 
@@ -371,5 +377,45 @@ describe('ParticipantMedia', () => {
     await Promise.resolve();
     expect(container.querySelector('button')).toBeNull();
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it('mirrors front/default self-preview, but not rear cameras, screen shares, or remote video', () => {
+    const stream = new FakeStream([new FakeTrack('video')]);
+    const [localStream, setLocalStream] = createSignal(stream, {
+      equals: false,
+    });
+    const [screenShare, setScreenShare] = createSignal(false);
+    const { container } = render(() => (
+      <ParticipantMedia
+        stream={localStream()}
+        variant='self-preview'
+        screenShare={screenShare()}
+      />
+    ));
+    const surface = container.firstElementChild;
+
+    expect(surface.classList.contains(styles.mirrored)).toBe(true);
+
+    setScreenShare(true);
+    expect(surface.classList.contains(styles.mirrored)).toBe(false);
+
+    setScreenShare(false);
+    expect(surface.classList.contains(styles.mirrored)).toBe(true);
+
+    stream.tracks = [new FakeTrack('video', { facingMode: 'environment' })];
+    setLocalStream(stream);
+    expect(surface.classList.contains(styles.mirrored)).toBe(false);
+
+    stream.tracks = [new FakeTrack('video', { facingMode: 'user' })];
+    setLocalStream(stream);
+    expect(surface.classList.contains(styles.mirrored)).toBe(true);
+
+    cleanup();
+    const { container: remoteContainer } = render(() => (
+      <ParticipantMedia stream={new FakeStream([new FakeTrack('video')])} />
+    ));
+    expect(
+      remoteContainer.firstElementChild.classList.contains(styles.mirrored),
+    ).toBe(false);
   });
 });

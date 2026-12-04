@@ -17,12 +17,17 @@ const fakeMedia = {
 };
 
 class FakeTrack extends EventTarget {
-  constructor(kind) {
+  constructor(kind, { facingMode } = {}) {
     super();
     this.kind = kind;
     this.enabled = true;
     this.muted = false;
     this.readyState = 'live';
+    this.facingMode = facingMode;
+  }
+
+  getSettings() {
+    return this.facingMode ? { facingMode: this.facingMode } : {};
   }
 }
 
@@ -231,5 +236,42 @@ describe('MemberStreams', () => {
     ));
 
     expect(container.querySelector('video').muted).toBe(true);
+  });
+
+  it('keeps the local face-mask outline mirroring in sync with camera facingMode', () => {
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockResolvedValue(undefined);
+    const local = new FakeStream([
+      new FakeTrack('video', { facingMode: 'user' }),
+    ]);
+    const [localStream, setLocalStream] = createSignal(local, {
+      equals: false,
+    });
+    mocks.p2p = {
+      localStream,
+      memberCount: () => 2,
+      memberPresence: () => [],
+      remoteMemberStreams: () => [],
+    };
+
+    const { container } = render(() => (
+      <MemberStreams
+        media={{
+          ...fakeMedia,
+          faceMaskCapturing: () => true,
+          faceMaskCaptureTrack: () => undefined,
+          faceMaskOutline: () => true,
+          faceMaskCaptureReady: () => true,
+          remoteCaptureAvailable: () => false,
+        }}
+        remoteAudioMuted={false}
+      />
+    ));
+
+    const outline = () => container.querySelector('svg polygon').parentElement;
+    expect(outline().style.transform).toBe('scaleX(-1)');
+
+    local.tracks = [new FakeTrack('video', { facingMode: 'environment' })];
+    setLocalStream(local);
+    expect(outline().style.transform).toBe('');
   });
 });
