@@ -148,6 +148,18 @@ describe('SWNavigation', () => {
     },
   );
 
+  // Installed Ringer apps build these exact links; see src/push/ringer-links.test.ts.
+  it.each([
+    ['/?conversationId=room-1&ringer=1', 'openSelectedConversation', 'room-1'],
+    ['/?contact=kid-uid&ringer=1', 'openDirectConversation', 'kid-uid'],
+  ])('opens the Ringer missed-call link %s', (link, opener, id) => {
+    window.history.replaceState(null, '', link);
+    setHydrated(true);
+    render(() => <SWNavigation />);
+
+    expect(mocks[opener]).toHaveBeenCalledWith(id, { displayUI: true });
+  });
+
   it('leaves the incoming-call launch URL to the call provider', () => {
     window.history.replaceState(null, '', '/?call=1&conversationId=room-1');
     setHydrated(true);

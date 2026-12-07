@@ -397,6 +397,37 @@ describe('CallHandshakeProvider', () => {
     expect(answeringOnLoad()).toBe(false);
   });
 
+  // Installed Ringer apps build this exact link; see src/push/ringer-links.test.ts.
+  it('answers the call from the Ringer answer link', () => {
+    window.history.replaceState(
+      null,
+      '',
+      '/?call=1&conversationId=room-1&callInviteId=invite-1&joinRoomId=join-1&callerId=kid-uid&callerName=Kid%20Name&timestamp=1700000000000&accept=1&ringer=1',
+    );
+    const [user] = createSignal({ uid: 'u1' });
+    mocks.user = user;
+    mocks.showIncomingCallFromNotification.mockImplementation((details) => {
+      mocks.controllerOptions.onStateChange({
+        direction: 'incoming',
+        call: { ...details },
+      });
+    });
+
+    render(() => <CallHandshakeProvider>{null}</CallHandshakeProvider>);
+
+    expect(mocks.showIncomingCallFromNotification).toHaveBeenCalledWith(
+      expect.objectContaining({
+        callInviteId: 'invite-1',
+        roomId: 'room-1',
+        joinRoomId: 'join-1',
+        callerId: 'kid-uid',
+        callerName: 'Kid Name',
+        startedAt: 1700000000000,
+      }),
+    );
+    expect(mocks.acceptIncoming).toHaveBeenCalledTimes(1);
+  });
+
   it('stops waiting to answer when the app loads signed out', () => {
     window.history.replaceState(
       null,
