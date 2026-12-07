@@ -33,6 +33,6 @@ This project uses [Vite+](https://viteplus.dev/guide/) (`vp`). Commands and vali
 
 Project CLIs such as `wrangler` and `firebase` are local dependencies, not global installs; run them with `vp exec <cli>` (from `backend/cloudflare` for `wrangler`).
 
-In a worktree, `Firebase App Check configuration missing` test failures mean the local env files weren't copied; run `scripts/copy-local-files.sh`.
+A fresh worktree needs `vp install`, `npm ci --prefix backend/firebase`, and `scripts/copy-local-files.sh` (local env files) before tests; `Firebase App Check configuration missing` failures mean the last step was skipped.
 
 `vpr preview:watch` uses the production API. When a change can't be tested that way (for example, undeployed Worker changes), say so once per session, and again only if later changes affect it; otherwise say nothing.

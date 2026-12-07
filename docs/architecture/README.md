@@ -61,7 +61,8 @@ lives in `backend/firebase/push-notifications/ringer/`,
 `backend/cloudflare/src/ringer-decline-auth.ts`, and `*ringer*` files under
 `src/`. Installed Ringers can't easily be updated, so the names they use are
 pinned in `backend/firebase/tests/ringer-contract.test.js` and
-`src/push/ringer-links.test.ts`.
+`src/push/ringer-links.test.ts`. Code names such as `nativePush*` and
+`native-ringer` refer to the Ringer.
 
 A call is a signaling room, and knowing its random ID is what grants access.
 The room's Durable Object is the only admission authority: at most
