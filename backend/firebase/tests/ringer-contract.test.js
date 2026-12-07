@@ -83,8 +83,11 @@ describe('Ringer wire contract', () => {
       await send('mom-uid', buildCallPayload({ ...call, type }));
     }
 
-    for (const [index, message] of sent.entries()) {
-      assert.equal(message.data.type, types[index]);
+    assert.deepEqual(
+      sent.map((message) => message.data.type),
+      types,
+    );
+    for (const message of sent) {
       assert.equal(message.notification, undefined);
       assert.equal(message.android.priority, 'high');
       assert.ok(
@@ -94,8 +97,13 @@ describe('Ringer wire contract', () => {
     // prettier-ignore
     assertStrings(sent[0].data, ['title', 'body', 'roomId', 'callInviteId', 'joinRoomId',
       'callerId', 'callerName', 'targetUserId', 'notificationId', 'timestamp']);
-    assert.equal(sent[2].data.roomId, 'room-1');
-    assert.equal(sent[3].data.callInviteId, 'invite-1');
+    // The missed-call link opens the room, or the caller when there is no room.
+    assert.equal(sent[1].data.roomId, 'room-1');
+    assert.equal(sent[1].data.callerId, 'kid-uid');
+    for (const stop of sent.slice(2)) {
+      assert.equal(stop.data.roomId, 'room-1');
+      assert.equal(stop.data.callInviteId, 'invite-1');
+    }
   });
 
   it('exports the functions the Ringer calls in europe-west1', () => {
@@ -107,7 +115,8 @@ describe('Ringer wire contract', () => {
       'declineNativeCall',
     ];
     for (const name of ringerEndpoints) {
-      const exported = `exports\\.${name} = onRequest\\(\\s*\\{[^}]*region: REGION`;
+      const handler = `handle${name[0].toUpperCase()}${name.slice(1)}`;
+      const exported = `exports\\.${name} = onRequest\\(\\s*\\{[^}]*region: REGION,?\\s*\\},\\s*${handler},?\\s*\\)`;
       assert.match(index, new RegExp(exported));
     }
     assert.equal(
