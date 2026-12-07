@@ -1,8 +1,8 @@
 const { getDatabase } = require('firebase-admin/database');
 const { getMessaging } = require('firebase-admin/messaging');
 
-const { buildPushTopic } = require('./notification-payload-builder');
-const { maskSubscriptionKey } = require('./subscription-ownership-store');
+const { buildPushTopic } = require('../notification-payload-builder');
+const { maskSubscriptionKey } = require('../subscription-ownership-store');
 
 const FCM_TTL_MS = {
   incoming_call: 30 * 1000,

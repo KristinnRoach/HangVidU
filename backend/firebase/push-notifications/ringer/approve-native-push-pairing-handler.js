@@ -1,6 +1,6 @@
 const { getDatabase } = require('firebase-admin/database');
 
-const { verifyAuthHeader } = require('./auth');
+const { verifyAuthHeader } = require('../auth');
 const {
   ALLOWED_PLATFORMS,
   buildNativeTokenRegistrationUpdates,
@@ -10,7 +10,7 @@ const {
   normalizeSecretHash,
   normalizeToken,
 } = require('./native-push-device-store');
-const { maskSubscriptionKey } = require('./subscription-ownership-store');
+const { maskSubscriptionKey } = require('../subscription-ownership-store');
 
 function createApproveNativePushPairingHandler({
   getDatabase: getDb = getDatabase,

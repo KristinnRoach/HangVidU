@@ -10,19 +10,21 @@ const path = require('node:path');
 const {
   buildCallPayload,
 } = require('../push-notifications/notification-payload-builder');
-const { createFcmCallSender } = require('../push-notifications/fcm-delivery');
+const {
+  createFcmCallSender,
+} = require('../push-notifications/ringer/fcm-delivery');
 const {
   createStartNativePushPairingHandler,
-} = require('../push-notifications/start-native-push-pairing-handler');
+} = require('../push-notifications/ringer/start-native-push-pairing-handler');
 const {
   createRegisterNativePushTokenHandler,
-} = require('../push-notifications/register-native-push-token-handler');
+} = require('../push-notifications/ringer/register-native-push-token-handler');
 const {
   createRemoveNativePushTokenHandler,
-} = require('../push-notifications/remove-native-push-token-handler');
+} = require('../push-notifications/ringer/remove-native-push-token-handler');
 const {
   createDeclineNativeCallHandler,
-} = require('../push-notifications/decline-native-call-handler');
+} = require('../push-notifications/ringer/decline-native-call-handler');
 const { createMockDb, createMockRes } = require('./helpers/mocks');
 
 // Same formats as the Ringer's DeviceCredentialGenerator: 16 random bytes as

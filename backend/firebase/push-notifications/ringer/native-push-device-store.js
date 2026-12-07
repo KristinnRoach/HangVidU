@@ -1,11 +1,11 @@
 const crypto = require('node:crypto');
 const { getDatabase } = require('firebase-admin/database');
 
-const { verifyAuthHeader } = require('./auth');
+const { verifyAuthHeader } = require('../auth');
 const {
   getExclusiveNativeTokenOwnershipUpdates,
   getTokenId,
-} = require('./subscription-ownership-store');
+} = require('../subscription-ownership-store');
 
 const MAX_TOKEN_LENGTH = 4096;
 const MAX_FIELD_LENGTH = 100;

@@ -1,6 +1,6 @@
 const { getDatabase } = require('firebase-admin/database');
 
-const { verifyAuthHeader } = require('./auth');
+const { verifyAuthHeader } = require('../auth');
 const { authenticateNativePushRequest } = require('./native-push-device-store');
 
 const DEFAULT_API_URL = 'https://api.hangvidu.com';

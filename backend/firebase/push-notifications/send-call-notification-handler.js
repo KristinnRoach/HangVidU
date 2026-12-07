@@ -1,5 +1,5 @@
 const { verifyAuthHeader } = require('./auth');
-const { sendFcmCallToUser } = require('./fcm-delivery');
+const { sendFcmCallToUser } = require('./ringer/fcm-delivery');
 const {
   buildCallPayload,
   isRingerStopType,
