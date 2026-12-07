@@ -11,9 +11,8 @@ Push backend internals live under [push-notifications](./push-notifications/):
 - `notification-payload-builder.js`: normalized push payload builders
 - `subscription-ownership-store.js`: subscription/token keying and exclusive ownership updates
 - `web-push-delivery.js`: Web Push delivery fan-out and stale cleanup
-- `fcm-delivery.js`: FCM call delivery fan-out and stale token cleanup
-- `native-push-device-store.js`: self-contained native Android ringer pairing and scoped device-credential auth
 - `*-handler.js`: Firebase HTTP handler logic
+- `ringer/`: everything only the Android Ringer uses: pairing, device-credential auth, FCM call delivery, and its `*-native-push-*` / `declineNativeCall` handlers. Tests: `tests/ringer.test.js`, `tests/ringer-contract.test.js`.
 
 On a phone with the Android Ringer, the Ringer is the only call alert. The web
 app marks that browser (`src/shared/native-ringer-device.ts`) and sends

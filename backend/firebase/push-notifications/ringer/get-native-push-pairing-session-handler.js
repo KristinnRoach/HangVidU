@@ -1,6 +1,6 @@
 const { getDatabase } = require('firebase-admin/database');
 
-const { verifyAuthHeader } = require('./auth');
+const { verifyAuthHeader } = require('../auth');
 const {
   hashSecret,
   normalizePairingSessionId,

@@ -1,7 +1,7 @@
 const { getAuth } = require('firebase-admin/auth');
 const { getDatabase } = require('firebase-admin/database');
 
-const { verifyAuthHeader } = require('./auth');
+const { verifyAuthHeader } = require('../auth');
 const {
   ALLOWED_PLATFORMS,
   authenticateNativePushRequest,
@@ -9,7 +9,7 @@ const {
   normalizeToken,
   resolveAccountLabel,
 } = require('./native-push-device-store');
-const { maskSubscriptionKey } = require('./subscription-ownership-store');
+const { maskSubscriptionKey } = require('../subscription-ownership-store');
 
 function createRegisterNativePushTokenHandler({
   getDatabase: getDb = getDatabase,

@@ -1,8 +1,5 @@
-import {
-  authenticate,
-  authenticateRingerDecline,
-  authenticateWebSocket,
-} from '../auth';
+import { authenticate, authenticateWebSocket } from '../auth';
+import { authenticateRingerDecline } from '../ringer-decline-auth';
 import { corsHeaders, isAllowedOrigin } from '../cors';
 import type { WorkerEnv } from '../types';
 import {

@@ -56,7 +56,12 @@ The optional Android [HangVidU Ringer](https://github.com/KristinnRoach/HangVidU
 rings for incoming calls over FCM. It pairs through Firebase Functions with its own
 device credential, and its declines reach the Worker through the
 `declineNativeCall` relay. On its phone the web app leaves call alerts to it; see
-[backend/firebase/README.md](../../backend/firebase/README.md).
+[backend/firebase/README.md](../../backend/firebase/README.md). Ringer-only code
+lives in `backend/firebase/push-notifications/ringer/`,
+`backend/cloudflare/src/ringer-decline-auth.ts`, and `*ringer*` files under
+`src/`. Installed Ringers can't easily be updated, so the names they use are
+pinned in `backend/firebase/tests/ringer-contract.test.js` and
+`src/push/ringer-links.test.ts`.
 
 A call is a signaling room, and knowing its random ID is what grants access.
 The room's Durable Object is the only admission authority: at most

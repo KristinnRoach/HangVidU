@@ -3,31 +3,31 @@ const assert = require('node:assert/strict');
 
 const {
   createRegisterNativePushTokenHandler,
-} = require('../push-notifications/register-native-push-token-handler');
+} = require('../push-notifications/ringer/register-native-push-token-handler');
 const {
   createRemoveNativePushTokenHandler,
-} = require('../push-notifications/remove-native-push-token-handler');
+} = require('../push-notifications/ringer/remove-native-push-token-handler');
 const {
   createStartNativePushPairingHandler,
-} = require('../push-notifications/start-native-push-pairing-handler');
+} = require('../push-notifications/ringer/start-native-push-pairing-handler');
 const {
   createGetNativePushPairingSessionHandler,
-} = require('../push-notifications/get-native-push-pairing-session-handler');
+} = require('../push-notifications/ringer/get-native-push-pairing-session-handler');
 const {
   createApproveNativePushPairingHandler,
-} = require('../push-notifications/approve-native-push-pairing-handler');
+} = require('../push-notifications/ringer/approve-native-push-pairing-handler');
 const {
   PAIRING_SESSION_TTL_MS,
   hashSecret,
-} = require('../push-notifications/native-push-device-store');
+} = require('../push-notifications/ringer/native-push-device-store');
 const {
   buildAndroidCallConfig,
   buildFcmDataMap,
   createFcmCallSender,
-} = require('../push-notifications/fcm-delivery');
+} = require('../push-notifications/ringer/fcm-delivery');
 const {
   createDeclineNativeCallHandler,
-} = require('../push-notifications/decline-native-call-handler');
+} = require('../push-notifications/ringer/decline-native-call-handler');
 const {
   createSendCallNotificationHandler,
 } = require('../push-notifications/send-call-notification-handler');

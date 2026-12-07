@@ -13,22 +13,22 @@ const {
 } = require('./push-notifications/remove-push-subscription-handler');
 const {
   handleRegisterNativePushToken,
-} = require('./push-notifications/register-native-push-token-handler');
+} = require('./push-notifications/ringer/register-native-push-token-handler');
 const {
   handleRemoveNativePushToken,
-} = require('./push-notifications/remove-native-push-token-handler');
+} = require('./push-notifications/ringer/remove-native-push-token-handler');
 const {
   handleStartNativePushPairing,
-} = require('./push-notifications/start-native-push-pairing-handler');
+} = require('./push-notifications/ringer/start-native-push-pairing-handler');
 const {
   handleGetNativePushPairingSession,
-} = require('./push-notifications/get-native-push-pairing-session-handler');
+} = require('./push-notifications/ringer/get-native-push-pairing-session-handler');
 const {
   handleApproveNativePushPairing,
-} = require('./push-notifications/approve-native-push-pairing-handler');
+} = require('./push-notifications/ringer/approve-native-push-pairing-handler');
 const {
   handleDeclineNativeCall,
-} = require('./push-notifications/decline-native-call-handler');
+} = require('./push-notifications/ringer/decline-native-call-handler');
 const {
   handleSendCallNotification,
 } = require('./push-notifications/send-call-notification-handler');

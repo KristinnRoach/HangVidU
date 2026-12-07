@@ -1,8 +1,8 @@
 const { getDatabase } = require('firebase-admin/database');
 
-const { verifyAuthHeader } = require('./auth');
+const { verifyAuthHeader } = require('../auth');
 const { authenticateNativePushRequest } = require('./native-push-device-store');
-const { getTokenId } = require('./subscription-ownership-store');
+const { getTokenId } = require('../subscription-ownership-store');
 
 function createRemoveNativePushTokenHandler({
   getDatabase: getDb = getDatabase,
