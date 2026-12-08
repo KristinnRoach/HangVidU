@@ -279,6 +279,7 @@ describe('SWNavigation', () => {
           callInviteId: 'invite-1',
           roomId: 'room-1',
           accept: true,
+          fromRinger: true,
         }),
       );
       expect(hasNativeRinger()).toBe(true);

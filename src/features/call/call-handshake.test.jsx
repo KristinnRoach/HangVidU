@@ -398,7 +398,8 @@ describe('CallHandshakeProvider', () => {
   });
 
   // Installed Ringer apps build this exact link; see src/push/ringer-links.test.ts.
-  it('answers the call from the Ringer answer link', () => {
+  // The link has no call mode, so it answers the live invite, not its own copy.
+  it('answers the live invite from the Ringer answer link', () => {
     window.history.replaceState(
       null,
       '',
@@ -406,25 +407,39 @@ describe('CallHandshakeProvider', () => {
     );
     const [user] = createSignal({ uid: 'u1' });
     mocks.user = user;
-    mocks.showIncomingCallFromNotification.mockImplementation((details) => {
-      mocks.controllerOptions.onStateChange({
-        direction: 'incoming',
-        call: { ...details },
-      });
-    });
 
     render(() => <CallHandshakeProvider>{null}</CallHandshakeProvider>);
 
-    expect(mocks.showIncomingCallFromNotification).toHaveBeenCalledWith(
-      expect.objectContaining({
-        callInviteId: 'invite-1',
-        roomId: 'room-1',
-        joinRoomId: 'join-1',
-        callerId: 'kid-uid',
-        callerName: 'Kid Name',
-        startedAt: 1700000000000,
-      }),
-    );
+    expect(mocks.showIncomingCallFromNotification).not.toHaveBeenCalled();
+    expect(mocks.acceptIncoming).not.toHaveBeenCalled();
+
+    mocks.controllerOptions.onStateChange({
+      direction: 'incoming',
+      call: { callInviteId: 'invite-1', roomId: 'room-1', audioOnly: true },
+    });
+    expect(mocks.acceptIncoming).toHaveBeenCalledTimes(1);
+  });
+
+  it('answers the live invite when the Ringer opens the running app', () => {
+    const [user] = createSignal({ uid: 'u1' });
+    mocks.user = user;
+
+    render(() => <CallHandshakeProvider>{null}</CallHandshakeProvider>);
+
+    mocks.subscriptions.get('evt:call:notification:opened')?.({
+      callInviteId: 'invite-1',
+      roomId: 'room-1',
+      callerId: 'kid-uid',
+      accept: true,
+      fromRinger: true,
+    });
+    expect(mocks.showIncomingCallFromNotification).not.toHaveBeenCalled();
+    expect(mocks.acceptIncoming).not.toHaveBeenCalled();
+
+    mocks.controllerOptions.onStateChange({
+      direction: 'incoming',
+      call: { callInviteId: 'invite-1', roomId: 'room-1', audioOnly: true },
+    });
     expect(mocks.acceptIncoming).toHaveBeenCalledTimes(1);
   });
 

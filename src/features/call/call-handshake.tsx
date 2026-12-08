@@ -20,6 +20,7 @@ import {
   holdAppReload,
 } from '@shared/app-reload/index.js';
 import { createScreenWakeLock } from '@shared/createScreenWakeLock';
+import { NATIVE_RINGER_URL_PARAM } from '@shared/native-ringer-device';
 import { getLoggedInUserProfile } from '../../stores/user-profile-store.js';
 import type { MailboxInvite } from '../../../shared/user-mailbox/protocol';
 import { ROOM_MEMBER_LIMIT } from '../../../shared/signaling/protocol';
@@ -68,6 +69,7 @@ const ANSWER_ON_LOAD_TIMEOUT_MS = 10_000;
 
 type IncomingCallNotificationOpenedPayload = IncomingCallNotificationDetails & {
   accept?: boolean;
+  fromRinger?: boolean;
 };
 
 function optionalTimestamp(params: URLSearchParams): number | undefined {
@@ -288,9 +290,13 @@ export function CallHandshakeProvider(props: ParentProps) {
     const hasAcceptMarker = params.get('accept') === '1';
     const initialNotificationDetails =
       incomingCallNotificationDetailsFromParams(params);
+    // Ringer links don't say whether the call is audio-only, so their copy of
+    // the invite would answer with the camera on. Answer the live invite instead.
     const [queuedNotificationDetails, setQueuedNotificationDetails] =
       createSignal<IncomingCallNotificationDetails | null>(
-        initialNotificationDetails,
+        params.get(NATIVE_RINGER_URL_PARAM) === '1'
+          ? null
+          : initialNotificationDetails,
       );
     const [wantAcceptCallInviteId, setWantAcceptCallInviteId] = createSignal<
       string | null
@@ -339,7 +345,9 @@ export function CallHandshakeProvider(props: ParentProps) {
           incomingCallNotificationDetailsFromPayload(payload);
         if (!notificationDetails) return;
         batch(() => {
-          setQueuedNotificationDetails(notificationDetails);
+          if (!payload.fromRinger) {
+            setQueuedNotificationDetails(notificationDetails);
+          }
           if (payload.accept) {
             setWantAcceptCallInviteId(notificationDetails.callInviteId);
           }
