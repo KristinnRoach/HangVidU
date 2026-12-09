@@ -43,8 +43,8 @@ export function createUserDiscovery({ baseUrl, getToken }) {
       throw new Error('Invalid user: must have uid and email');
     }
     await request('PUT', '/users/me/profile', {
-      displayName: user.displayName || 'Anonymous',
-      photoURL: user.photoURL || null,
+      displayName: user.displayName ?? null,
+      photoURL: user.photoURL ?? null,
       username: username || null,
       emailHash: hashEmail(user.email),
     });

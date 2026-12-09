@@ -224,7 +224,9 @@ export async function isHandleTaken(
   exceptUserId: string,
 ): Promise<boolean> {
   const row = await db
-    .prepare(`SELECT 1 FROM users WHERE username = ? AND id != ? LIMIT 1`)
+    .prepare(
+      `SELECT 1 FROM users WHERE lower(username) = lower(?) AND id != ? LIMIT 1`,
+    )
     .bind(username, exceptUserId)
     .first();
   return row != null;

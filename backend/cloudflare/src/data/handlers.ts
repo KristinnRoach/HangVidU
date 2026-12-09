@@ -47,7 +47,11 @@ import {
   isCallCompletedMetadata,
   isSystemMessageType,
 } from '../../../../shared/conversation-channel/protocol';
-import { CALLING_TTL_MS } from '../../../../shared/constants';
+import {
+  CALLING_TTL_MS,
+  DISPLAY_NAME_MAX_LENGTH,
+  USERNAME_RE,
+} from '../../../../shared/constants';
 
 const MAX_ATTACHMENT_FILE_NAME_LENGTH = 180;
 const MAX_CALL_INVITE_ID_LENGTH = 128;
@@ -382,7 +386,23 @@ export async function handleDataRequest(
     }
     if (request.method === 'PUT') {
       const body = await readJson(request);
-      const username = str(body?.username);
+      let displayName: string | null = null;
+      if (typeof body?.displayName === 'string') {
+        displayName = body.displayName.trim();
+        if (!displayName) {
+          return json({ error: 'display_name_required' }, 400, cors);
+        }
+        if (displayName.length > DISPLAY_NAME_MAX_LENGTH) {
+          return json({ error: 'display_name_too_long' }, 400, cors);
+        }
+      }
+      let username: string | null = null;
+      if (typeof body?.username === 'string') {
+        username = body.username.trim().toLowerCase();
+        if (!USERNAME_RE.test(username)) {
+          return json({ error: 'invalid_username' }, 400, cors);
+        }
+      }
       if (username && (await isHandleTaken(env.DB, username, callerId))) {
         return json({ error: 'handle_taken' }, 409, cors);
       }
@@ -392,7 +412,7 @@ export async function handleDataRequest(
           env.DB,
           callerId,
           {
-            displayName: str(body?.displayName),
+            displayName,
             photoUrl: str(body?.photoURL),
             username,
             // Never trust a client-sent emailHash: derive it from the verified token.

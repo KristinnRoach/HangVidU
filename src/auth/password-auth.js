@@ -33,6 +33,7 @@ import {
   syntheticEmail,
 } from './shared/synthetic-email.js';
 import { hashEmail } from '@lib/utils/email-hash.js';
+import { USERNAME_RE } from '../../shared/constants';
 
 export {
   SYNTHETIC_DOMAIN,
@@ -40,7 +41,6 @@ export {
   isSyntheticEmail,
 };
 
-const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
 const MIN_PASSWORD_LENGTH = 8;
 let passwordSignInPending = false;
 // Domain codes we throw ourselves + normalized Firebase codes (see
