@@ -59,6 +59,7 @@ function dispatchUrl(url: URL): boolean | Promise<boolean> {
       audioOnly: url.searchParams.get('audioOnly') === '1',
       startedAt: optionalTimestamp(url.searchParams),
       accept: url.searchParams.get('accept') === '1',
+      fromRinger: url.searchParams.get(NATIVE_RINGER_URL_PARAM) === '1',
     });
     return false;
   }
