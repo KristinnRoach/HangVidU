@@ -11,6 +11,7 @@ import {
 import {
   MICROPHONE_SLOT_ID,
   PRIMARY_VIDEO_SLOT_ID,
+  captureCallLocalStream,
   createCallLocalTrackSlots,
   createCallMedia,
   type CallMedia,
@@ -138,6 +139,60 @@ describe('call media', () => {
       { id: MICROPHONE_SLOT_ID, kind: 'audio', track: microphone },
       { id: PRIMARY_VIDEO_SLOT_ID, kind: 'video', track: null },
     ]);
+  });
+
+  describe('captureCallLocalStream', () => {
+    it.each(['NotFoundError', 'OverconstrainedError', 'NotReadableError'])(
+      'falls back to audio-only when video capture rejects with %s',
+      async (errorName) => {
+        const audioStream = createStream([createTrack('audio')]);
+        getUserMedia
+          .mockRejectedValueOnce(new DOMException('no camera', errorName))
+          .mockResolvedValueOnce(audioStream);
+
+        await expect(captureCallLocalStream(false)).resolves.toBe(audioStream);
+        expect(getUserMedia).toHaveBeenCalledTimes(2);
+        expect(getUserMedia).toHaveBeenNthCalledWith(1, {
+          video: expect.any(Object),
+          audio: expect.any(Object),
+        });
+        expect(getUserMedia).toHaveBeenNthCalledWith(2, {
+          video: false,
+          audio: expect.any(Object),
+        });
+      },
+    );
+
+    it('does not fall back on NotAllowedError', async () => {
+      const denied = new DOMException('denied', 'NotAllowedError');
+      getUserMedia.mockRejectedValueOnce(denied);
+
+      await expect(captureCallLocalStream(false)).rejects.toBe(denied);
+      expect(getUserMedia).toHaveBeenCalledOnce();
+    });
+
+    it('does not retry audio-only when the signal is already aborted', async () => {
+      const controller = new AbortController();
+      controller.abort();
+      const missing = new DOMException('no camera', 'NotFoundError');
+      getUserMedia.mockRejectedValueOnce(missing);
+
+      await expect(
+        captureCallLocalStream(false, controller.signal),
+      ).rejects.toBe(missing);
+      expect(getUserMedia).toHaveBeenCalledOnce();
+    });
+
+    it('propagates audio NotFoundError when audio-only capture fails', async () => {
+      const missingMic = new DOMException('no mic', 'NotFoundError');
+      getUserMedia.mockRejectedValueOnce(missingMic);
+
+      await expect(captureCallLocalStream(true)).rejects.toBe(missingMic);
+      expect(getUserMedia).toHaveBeenCalledExactlyOnceWith({
+        video: false,
+        audio: expect.any(Object),
+      });
+    });
   });
 
   describe('microphone recovery', () => {

@@ -7,18 +7,23 @@ import Button from '@components/Button';
 import { showToast } from '@components/toast';
 import Dialog from '@components/dialogs/Dialog';
 import TextField from '@components/TextField';
-import {
-  getAudioConstraints,
-  getVideoConstraints,
-} from '../media-constraints.js';
+import { captureCallLocalStream, getMediaErrorName } from '../call-media.js';
 import { useCallHandshake } from '../call-handshake.js';
 
-function joinErrorMessage(err: unknown, kind: string | undefined): string {
+function joinErrorMessage(
+  err: unknown,
+  kind: string | undefined,
+  isCaptureError: boolean,
+): string {
   if (kind === 'room-full') return t('call.lobby.error.full');
-  if (
-    kind === 'local-stream' ||
-    (err instanceof DOMException && err.name === 'NotAllowedError')
-  ) {
+  const name = getMediaErrorName(err);
+  if (isCaptureError && name === 'NotFoundError') {
+    return t('call.media_error.microphone.not_found');
+  }
+  if (isCaptureError && name === 'NotReadableError') {
+    return t('call.media_error.microphone.in_use');
+  }
+  if (kind === 'local-stream' || name === 'NotAllowedError') {
     return t('call.lobby.error.media_blocked');
   }
   return t('call.lobby.error.generic');
@@ -87,7 +92,10 @@ export function CallLobby() {
   const invalidLink = () => isJoiningInvite() && !roomId();
 
   let pendingCapture: Promise<MediaStream> | undefined;
+  let pendingCaptureAbort: AbortController | undefined;
   function releasePendingCapture() {
+    pendingCaptureAbort?.abort();
+    pendingCaptureAbort = undefined;
     void pendingCapture?.then(
       (stream) => stream.getTracks().forEach((track) => track.stop()),
       () => {},
@@ -130,26 +138,34 @@ export function CallLobby() {
     const previousUrl = window.location.href;
     const url = new URL(previousUrl);
     url.searchParams.set('publicRoom', id);
+    let captureError: unknown;
     try {
       // iOS needs capture to start during the tap, before awaiting sign-in.
-      const capture = navigator.mediaDevices.getUserMedia({
-        video: getVideoConstraints(),
-        audio: getAudioConstraints(),
+      const captureAbort = new AbortController();
+      const capture = captureCallLocalStream(false, captureAbort.signal);
+      void capture.catch((err: unknown) => {
+        captureError = err;
       });
       pendingCapture = capture;
+      pendingCaptureAbort = captureAbort;
       const [uid, stream] = await Promise.all([signInAsGuest(), capture]);
       if (pendingCapture !== capture) return;
 
       window.history.replaceState(null, '', url);
       // The handshake owns the stream from this point, including failed joins.
       pendingCapture = undefined;
+      pendingCaptureAbort = undefined;
       await joinRoomLink(id, uid, stream);
       setInvite(null);
       return url.href;
     } catch (err) {
       releasePendingCapture();
       console.error('[CallLobby] Failed to join guest room:', err);
-      const message = joinErrorMessage(err, p2p.errorKind());
+      const message = joinErrorMessage(
+        err,
+        p2p.errorKind(),
+        err !== undefined && err === captureError,
+      );
 
       if (window.location.href === url.href && previousUrl !== url.href) {
         window.history.replaceState(null, '', previousUrl);

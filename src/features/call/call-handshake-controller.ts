@@ -23,10 +23,10 @@ import {
 import type { MailboxInvite } from '../../../shared/user-mailbox/protocol';
 import { publish } from '@shared/events/index.js';
 import {
-  getAudioConstraints,
-  getVideoConstraints,
-} from './media-constraints.js';
-import { createCallLocalTrackSlots } from './call-media.js';
+  captureCallLocalStream,
+  createCallLocalTrackSlots,
+  getMediaErrorName,
+} from './call-media.js';
 import type {
   CallHandshakeState,
   CallReconnectStatus,
@@ -45,18 +45,33 @@ import { t } from '@shared/i18n';
 
 const DATA_URL = getHangViduApiBaseUrl();
 const TURN_FETCH_TIMEOUT_MS = 4_000;
+const mediaCaptureErrors = new WeakSet<object>();
 
 const provideIceServers: IceServersProvider = async ({ signal, reason }) => {
   let responseStatus: number | undefined;
+  // Manual AbortController instead of AbortSignal.any (Chrome 116+) so older
+  // browsers like Chrome 109 on Windows 7 still fetch TURN credentials.
+  const controller = new AbortController();
+  const onAbort = () => controller.abort(signal.reason);
+  if (signal.aborted) {
+    onAbort();
+  } else {
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
+  let timeoutId: ReturnType<typeof setTimeout> | undefined;
   try {
     const token = await getLoggedInUserToken();
+    timeoutId = setTimeout(
+      () =>
+        controller.abort(
+          new DOMException('TURN credential request timed out', 'TimeoutError'),
+        ),
+      TURN_FETCH_TIMEOUT_MS,
+    );
     const response = await fetch(`${DATA_URL}/turn-credentials`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${token}` },
-      signal: AbortSignal.any([
-        signal,
-        AbortSignal.timeout(TURN_FETCH_TIMEOUT_MS),
-      ]),
+      signal: controller.signal,
     });
     responseStatus = response.status;
     if (!response.ok) throw new Error('TURN credential request failed');
@@ -105,6 +120,9 @@ const provideIceServers: IceServersProvider = async ({ signal, reason }) => {
     return {
       iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
     };
+  } finally {
+    clearTimeout(timeoutId);
+    signal.removeEventListener('abort', onAbort);
   }
 };
 
@@ -250,7 +268,7 @@ async function reportCallStartFailure(
   err: unknown,
   detail: Record<string, unknown> = {},
 ): Promise<Record<string, string>> {
-  const errorName = err instanceof Error ? err.name : 'unknown';
+  const errorName = getMediaErrorName(err) ?? 'unknown';
   const mediaRejectedAfterMs = (err as { mediaRejectedAfterMs?: number })
     ?.mediaRejectedAfterMs;
   const permissions = await getMediaPermissions();
@@ -258,7 +276,10 @@ async function reportCallStartFailure(
     kind,
     {
       errorName,
-      message: err instanceof Error ? err.message : String(err),
+      message:
+        err instanceof Error || err instanceof DOMException
+          ? err.message
+          : String(err),
       ...detail,
       standalone: globalThis.matchMedia?.('(display-mode: standalone)').matches,
       visibilityState: globalThis.document?.visibilityState,
@@ -280,7 +301,14 @@ function mediaFailureMessage(
   permissions: Record<string, string>,
   audioOnly: boolean,
 ): string {
-  if (!(err instanceof Error) || err.name !== 'NotAllowedError') {
+  const name = getMediaErrorName(err);
+  if (name === 'NotFoundError') {
+    return t('call.media_error.microphone.not_found');
+  }
+  if (name === 'NotReadableError') {
+    return t('call.media_error.microphone.in_use');
+  }
+  if (name !== 'NotAllowedError') {
     return t('call.media_error.capture.generic');
   }
   const states = audioOnly
@@ -344,6 +372,7 @@ export class CallHandshakeController {
   private unsubscribeIncomingCall: (() => void) | undefined;
   private pendingOutgoingLocalStream: MediaStream | undefined;
   private activeOutgoingCall: ActiveOutgoingCall | undefined;
+  private outgoingMediaAbortController: AbortController | undefined;
   private outgoingMediaAttempt = 0;
   private lastBoundUID: string | undefined;
 
@@ -551,7 +580,10 @@ export class CallHandshakeController {
     }
     const svc = this.initService(localUID);
     this.stopPendingOutgoingLocalStream();
-    const mediaAttempt = ++this.outgoingMediaAttempt;
+    this.abortOutgoingMediaAttempt();
+    const mediaAttempt = this.outgoingMediaAttempt;
+    const mediaAbortController = joinRoomId ? undefined : new AbortController();
+    this.outgoingMediaAbortController = mediaAbortController;
 
     const { calleeId, calleeName, audioOnly } = details;
     const callerName = this.getCallerName();
@@ -561,7 +593,7 @@ export class CallHandshakeController {
     // NotAllowedError whenever the roomId resolve is slow.
     const localStreamPromise = joinRoomId
       ? Promise.resolve(undefined)
-      : this.getCallLocalStream(audioOnly);
+      : this.getCallLocalStream(audioOnly, mediaAbortController?.signal);
     const stopStreamWhenReady = () =>
       localStreamPromise.then(
         (stream) => this.stopMediaStream(stream),
@@ -576,6 +608,7 @@ export class CallHandshakeController {
         '[CallHandshake] Cannot start call: failed to resolve conversationId:',
         err,
       );
+      mediaAbortController?.abort();
       void stopStreamWhenReady();
       if (joinRoomId) {
         void reportCallStartFailure('room-resolve-failed', err, {
@@ -595,6 +628,7 @@ export class CallHandshakeController {
       return;
     }
     if (mediaAttempt !== this.outgoingMediaAttempt) {
+      mediaAbortController?.abort();
       void stopStreamWhenReady();
       return;
     }
@@ -620,6 +654,7 @@ export class CallHandshakeController {
       }
       this.pendingOutgoingLocalStream = localStream;
     } catch (err) {
+      if (mediaAttempt !== this.outgoingMediaAttempt) return;
       console.error('Error getting caller media before starting call:', err);
       const permissions = await reportCallStartFailure(
         'caller-media-failed',
@@ -924,20 +959,20 @@ export class CallHandshakeController {
     return room;
   }
 
-  private async getCallLocalStream(
+  private getCallLocalStream(
     audioOnly: boolean,
     signal?: AbortSignal,
   ): Promise<MediaStream> {
     const startedAt = performance.now();
-    const streamPromise = navigator.mediaDevices.getUserMedia({
-      video: audioOnly ? false : getVideoConstraints(),
-      audio: getAudioConstraints(),
-    });
+    const streamPromise = captureCallLocalStream(audioOnly, signal);
     // Reported with the failure: a near-instant rejection means no permission
     // prompt was shown. A side branch, registered first, so it runs before
     // any consumer and adds no tick to the stream's own chain.
     streamPromise.catch((err: unknown) => {
-      if (err instanceof Error) {
+      if (err && typeof err === 'object') {
+        mediaCaptureErrors.add(err);
+      }
+      if (err instanceof Error || err instanceof DOMException) {
         Object.assign(err, {
           mediaRejectedAfterMs: Math.round(performance.now() - startedAt),
         });
@@ -969,6 +1004,12 @@ export class CallHandshakeController {
 
   private stopMediaStream(stream: MediaStream | undefined): void {
     stream?.getTracks().forEach((track) => track.stop());
+  }
+
+  private abortOutgoingMediaAttempt(): void {
+    this.outgoingMediaAttempt += 1;
+    this.outgoingMediaAbortController?.abort();
+    this.outgoingMediaAbortController = undefined;
   }
 
   private stopPendingOutgoingLocalStream(): void {
@@ -1078,10 +1119,9 @@ export class CallHandshakeController {
     }
     const { signal } = abortController;
     let acceptSent = false;
+    const audioOnly = state.call.audioOnly ?? false;
     const roomId = state.call.joinRoomId ?? state.call.roomId;
-    this.enterRoom(roomId, localUID, state.call.audioOnly ?? false, undefined, {
-      signal,
-    })
+    this.enterRoom(roomId, localUID, audioOnly, undefined, { signal })
       .then(() => {
         if (this.isExpired(state.call) && !signal.aborted) {
           abortController.abort(
@@ -1133,19 +1173,13 @@ export class CallHandshakeController {
         }
         console.error('Error accepting incoming call:', err);
         // Callee media, join and accept-response failures all land here;
-        // the error name (e.g. NotAllowedError) tells them apart.
+        // mediaCaptureErrors isolates local capture failures from join/signaling errors.
         void reportCallStartFailure('accept-failed', err, {
           roomId,
-          audioOnly: state.call.audioOnly ?? false,
+          audioOnly,
         }).then((permissions) => {
-          if (err instanceof Error && err.name === 'NotAllowedError') {
-            window.alert(
-              mediaFailureMessage(
-                err,
-                permissions,
-                state.call.audioOnly ?? false,
-              ),
-            );
+          if (err && typeof err === 'object' && mediaCaptureErrors.has(err)) {
+            window.alert(mediaFailureMessage(err, permissions, audioOnly));
           }
         });
         // Otherwise the caller keeps ringing until the invite expires.
@@ -1204,7 +1238,7 @@ export class CallHandshakeController {
   };
 
   hangUp = (reason: HangUpReason = 'user'): void => {
-    this.outgoingMediaAttempt += 1;
+    this.abortOutgoingMediaAttempt();
     // The peer's side learns this leave is intentional from the signaling
     // `leave` the room sends during dispose() — the DO tags it as a `left`
     // departure, so their `onAlone` exits immediately instead of showing
@@ -1378,7 +1412,7 @@ export class CallHandshakeController {
   }
 
   cleanup(): void {
-    this.outgoingMediaAttempt += 1;
+    this.abortOutgoingMediaAttempt();
     this.incomingAcceptanceAbortController?.abort();
     this.incomingAcceptanceAbortController = undefined;
     this.unsubscribeIncomingCall?.();
