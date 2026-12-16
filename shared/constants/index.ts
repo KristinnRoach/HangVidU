@@ -18,3 +18,12 @@ export const CALLING_TTL_SECONDS = 45;
  * (`Date.now()` deadlines), so this is the value most call code wants.
  */
 export const CALLING_TTL_MS = CALLING_TTL_SECONDS * 1000;
+
+/**
+ * Valid public username / handle format: 3–20 lowercase ASCII letters, digits,
+ * or underscores. Shared by auth signup, settings UI, and Worker validation.
+ */
+export const USERNAME_RE = /^[a-z0-9_]{3,20}$/;
+
+/** Maximum trimmed character length for a user's display name. */
+export const DISPLAY_NAME_MAX_LENGTH = 80;

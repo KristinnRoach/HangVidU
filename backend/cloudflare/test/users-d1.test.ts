@@ -224,9 +224,57 @@ describe('profile + directory', () => {
     const bob = await signToken('bob');
     await req('PUT', '/users/me/profile', alice, { username: 'shared' });
     const res = await req('PUT', '/users/me/profile', bob, {
-      username: 'shared',
+      username: 'SHARED',
     });
     expect(res.status).toBe(409);
+  });
+
+  it('normalizes valid handles to lowercase and rejects invalid profile input with 400', async () => {
+    const alice = await signToken('alice');
+    const saved = await req('PUT', '/users/me/profile', alice, {
+      displayName: '  Alice  ',
+      username: '  Alice_99 ',
+    });
+    expect(saved.status).toBe(200);
+    await expect(saved.json()).resolves.toMatchObject({
+      profile: {
+        displayName: 'Alice',
+        username: 'alice_99',
+        discoverable: true,
+      },
+    });
+
+    const badHandle = await req('PUT', '/users/me/profile', alice, {
+      username: 'bad handle!',
+    });
+    expect(badHandle.status).toBe(400);
+    await expect(badHandle.json()).resolves.toEqual({
+      error: 'invalid_username',
+    });
+
+    const tooLongName = await req('PUT', '/users/me/profile', alice, {
+      displayName: 'a'.repeat(81),
+    });
+    expect(tooLongName.status).toBe(400);
+    await expect(tooLongName.json()).resolves.toEqual({
+      error: 'display_name_too_long',
+    });
+
+    const blankName = await req('PUT', '/users/me/profile', alice, {
+      displayName: '   ',
+    });
+    expect(blankName.status).toBe(400);
+    await expect(blankName.json()).resolves.toEqual({
+      error: 'display_name_required',
+    });
+
+    const blankHandle = await req('PUT', '/users/me/profile', alice, {
+      username: '   ',
+    });
+    expect(blankHandle.status).toBe(400);
+    await expect(blankHandle.json()).resolves.toEqual({
+      error: 'invalid_username',
+    });
   });
 
   it('ignores a client-sent emailHash and derives it from the verified token', async () => {

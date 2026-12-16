@@ -5,6 +5,7 @@ import { AuthControls, useAuth } from '@auth';
 import { AddContactButton } from '@features/contacts';
 import { NotificationsToggle } from '@features/notifications';
 import { StartCallButton } from '@features/call';
+import { SettingsButton } from '@features/settings';
 import { useI18n } from '@shared/i18n';
 import { useP2PContext } from '@shared/p2p-context.js';
 
@@ -198,6 +199,7 @@ export default function TopBar(props: TopBarProps) {
       <div class={topbarStyles.stickyRight}>
         <InstallButton />
         <NotificationsToggle />
+        <SettingsButton />
       </div>
     </header>
   );

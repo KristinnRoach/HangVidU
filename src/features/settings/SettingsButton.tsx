@@ -1,0 +1,34 @@
+import { createSignal } from 'solid-js';
+import { Settings } from 'lucide-solid';
+
+import Dialog from '@components/dialogs/Dialog';
+import { useI18n } from '@shared/i18n';
+
+import { SettingsPanel } from './SettingsPanel';
+
+export function SettingsButton() {
+  const { t } = useI18n();
+  const [open, setOpen] = createSignal(false);
+
+  return (
+    <>
+      <button
+        type='button'
+        title={t('settings.title')}
+        aria-label={t('settings.title')}
+        aria-haspopup='dialog'
+        onClick={(event) => {
+          // Safari can click a button without focusing it. Dialog restores
+          // focus to the element that was active when it opened.
+          event.currentTarget.focus();
+          setOpen(true);
+        }}
+      >
+        <Settings />
+      </button>
+      <Dialog open={open()} onOpenChange={setOpen} title={t('settings.title')}>
+        <SettingsPanel />
+      </Dialog>
+    </>
+  );
+}
