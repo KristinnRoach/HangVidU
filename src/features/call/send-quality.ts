@@ -159,12 +159,18 @@ export function trackSendQuality(
     onCleanup(() => unsubscribers.forEach((unsubscribe) => unsubscribe()));
   });
   let disposed = false;
-  const timer = setInterval(() => {
+  let sampling = false;
+  const timer = setInterval(async () => {
     const room = p2p.room();
-    if (room) {
-      reportSendQuality(room, () => !disposed && p2p.room() === room).catch(
-        (error: unknown) => console.warn('[call] send stats failed:', error),
-      );
+    // Skip slow ticks so packet deltas always compare samples in order.
+    if (!room || sampling) return;
+    sampling = true;
+    try {
+      await reportSendQuality(room, () => !disposed && p2p.room() === room);
+    } catch (error) {
+      console.warn('[call] send stats failed:', error);
+    } finally {
+      sampling = false;
     }
   }, STATS_INTERVAL_MS);
   onCleanup(() => {
