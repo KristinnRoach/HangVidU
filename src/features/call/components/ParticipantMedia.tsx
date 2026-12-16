@@ -14,6 +14,7 @@ import { createMediaPlayback } from '@kidlib/p2p/solid';
 import { t } from '@shared/i18n';
 import { isIOSDevice } from '@lib/utils/detect-device.js';
 
+import { observeRemotePlayback } from '../audio-diagnostics';
 import styles from './ParticipantMedia.module.css';
 import { PhoneCall, PhoneOff, Mic, MicOff } from 'lucide-solid';
 import { Spinner } from '@components/Spinner';
@@ -279,6 +280,20 @@ export function ParticipantMedia(props: ParticipantMediaProps) {
       element.setAttribute('playsinline', 'true');
     };
     configureVideo(video);
+
+    if (variant() === 'remote') {
+      onCleanup(
+        observeRemotePlayback(sourceStream, () => ({
+          paused: video.paused,
+          muted: video.muted,
+          intentionallyMuted: shouldMute,
+          attached:
+            video.srcObject === stream && stream.getAudioTracks().length > 0,
+          error: (playback.playbackError() as { name?: string } | undefined)
+            ?.name,
+        })),
+      );
+    }
 
     const attachedVideo = video;
     let disposed = false;

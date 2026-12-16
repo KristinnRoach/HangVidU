@@ -1,6 +1,8 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 import type { P2PRoom } from '@kidlib/p2p';
-import { capVideoSenders } from './send-quality';
+import type { SolidP2PRoom } from '@kidlib/p2p/solid';
+import { createRoot } from 'solid-js';
+import { capVideoSenders, trackSendQuality } from './send-quality';
 
 function fakeSender(maxBitrate?: number) {
   let parameters: { encodings: RTCRtpEncodingParameters[] } = {
@@ -74,4 +76,37 @@ describe('capVideoSenders', () => {
     await capVideoSenders(room, false);
     expect(senders[0]?.maxFramerate()).toBe(20);
   });
+});
+
+it('skips overlapping samples and resumes when getStats settles', async () => {
+  vi.useFakeTimers();
+  let finish!: () => void;
+  const getStats = vi.fn(
+    () =>
+      new Promise<Map<string, unknown>>((resolve) => {
+        finish = () => resolve(new Map());
+      }),
+  );
+  const pc = { getStats, getTransceivers: () => [] };
+  const room = {
+    peerConnections: () => new Map([['peer', pc]]),
+    on: () => () => {},
+  };
+  const dispose = createRoot((cleanup) => {
+    trackSendQuality(
+      { room: () => room } as unknown as SolidP2PRoom,
+      () => false,
+    );
+    return cleanup;
+  });
+  try {
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(getStats).toHaveBeenCalledTimes(1);
+    finish();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(getStats).toHaveBeenCalledTimes(2);
+  } finally {
+    dispose();
+    vi.useRealTimers();
+  }
 });
