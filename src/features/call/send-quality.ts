@@ -3,6 +3,8 @@ import type { SolidP2PRoom } from '@kidlib/p2p/solid';
 import { metrics } from '@sentry/browser';
 import { createEffect, onCleanup, type Accessor } from 'solid-js';
 
+import { checkCallAudio } from './audio-diagnostics';
+
 /** Camera upload shared by a mesh call's remote peers. Each peer gets its own
  * encode, so an uncapped group call multiplies upload and encoder load. A 1:1
  * call keeps the browser's own rate control. */
@@ -11,9 +13,9 @@ const FOUR_PERSON_CAMERA_FPS = 20;
 const STATS_INTERVAL_MS = 10_000;
 
 /** A listed connection can already be closed before its member leaves. */
-function openPeerConnections(room: P2PRoom): RTCPeerConnection[] {
-  return [...room.peerConnections().values()].filter(
-    (pc) => pc.connectionState !== 'closed',
+function openPeerConnections(room: P2PRoom) {
+  return [...room.peerConnections()].filter(
+    ([, pc]) => pc.connectionState !== 'closed',
   );
 }
 
@@ -29,7 +31,7 @@ export async function capVideoSenders(
   room: P2PRoom,
   screenSharing: boolean,
 ): Promise<void> {
-  const pcs = openPeerConnections(room);
+  const pcs = openPeerConnections(room).map(([, pc]) => pc);
   const maxBitrate =
     pcs.length > 1 ? Math.round(MESH_VIDEO_UPLOAD_BPS / pcs.length) : undefined;
   const maxFramerate =
@@ -61,11 +63,17 @@ export async function capVideoSenders(
 /** Samples what limits outgoing video and how each peer is reached, so
  * group-call lag can be attributed to CPU, bandwidth or a TURN relay before
  * choosing a fix such as an SFU. */
-async function reportSendQuality(room: P2PRoom): Promise<void> {
+async function reportSendQuality(
+  room: P2PRoom,
+  isCurrent: () => boolean,
+): Promise<void> {
   const pcs = openPeerConnections(room);
-  for (const pc of pcs) {
+  for (const [memberId, pc] of pcs) {
     const stats = await pc.getStats();
+    if (!isCurrent()) return;
+    if (room.peerConnections().get(memberId) !== pc) continue;
     const reports = [...stats.values()];
+    checkCallAudio(room, memberId, pc, reports);
     // Firefox has no selectedCandidatePairId; fall back to its selected pair,
     // then to a nominated one.
     const transport = reports.find((report) => report.type === 'transport');
@@ -150,13 +158,17 @@ export function trackSendQuality(
     ];
     onCleanup(() => unsubscribers.forEach((unsubscribe) => unsubscribe()));
   });
+  let disposed = false;
   const timer = setInterval(() => {
     const room = p2p.room();
     if (room) {
-      reportSendQuality(room).catch((error: unknown) =>
-        console.warn('[call] send stats failed:', error),
+      reportSendQuality(room, () => !disposed && p2p.room() === room).catch(
+        (error: unknown) => console.warn('[call] send stats failed:', error),
       );
     }
   }, STATS_INTERVAL_MS);
-  onCleanup(() => clearInterval(timer));
+  onCleanup(() => {
+    disposed = true;
+    clearInterval(timer);
+  });
 }
