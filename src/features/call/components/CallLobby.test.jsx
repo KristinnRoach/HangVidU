@@ -344,6 +344,81 @@ describe('CallLobby', () => {
     ).toBe(false);
   });
 
+  it('joins with audio only when no camera is available', async () => {
+    const { microphone } = setupMediaDevices();
+    const audioStream = {
+      getTracks: () => [microphone],
+      getAudioTracks: () => [microphone],
+      getVideoTracks: () => [],
+    };
+    navigator.mediaDevices.getUserMedia
+      .mockRejectedValueOnce(
+        new DOMException('Requested device not found', 'NotFoundError'),
+      )
+      .mockResolvedValueOnce(audioStream);
+    mocks.signInAsGuest.mockResolvedValue('guest-user');
+    mocks.joinRoomLink.mockResolvedValue(undefined);
+
+    render(() => <CallLobby />);
+    fireEvent.click(screen.getByRole('button', { name: 'call.lobby.join' }));
+
+    await waitFor(() =>
+      expect(mocks.joinRoomLink).toHaveBeenCalledWith(
+        '12345678-1234-1234-1234-123456789abc',
+        'guest-user',
+        audioStream,
+      ),
+    );
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledTimes(2);
+  });
+
+  it('shows a microphone-not-found error when no audio input is available', async () => {
+    setupMediaDevices();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    navigator.mediaDevices.getUserMedia.mockRejectedValue(
+      new DOMException('Requested device not found', 'NotFoundError'),
+    );
+    mocks.signInAsGuest.mockResolvedValue('guest-user');
+
+    render(() => <CallLobby />);
+    fireEvent.click(screen.getByRole('button', { name: 'call.lobby.join' }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toBe(
+        'call.media_error.microphone.not_found',
+      ),
+    );
+    expect(mocks.joinRoomLink).not.toHaveBeenCalled();
+  });
+
+  it('does not retry audio-only when guest sign-in fails before video capture rejects', async () => {
+    setupMediaDevices();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    let failCapture;
+    navigator.mediaDevices.getUserMedia.mockReturnValueOnce(
+      new Promise((_, reject) => {
+        failCapture = reject;
+      }),
+    );
+    mocks.signInAsGuest.mockRejectedValueOnce(
+      new DOMException('room lookup failed', 'NotFoundError'),
+    );
+
+    render(() => <CallLobby />);
+    fireEvent.click(screen.getByRole('button', { name: 'call.lobby.join' }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('alert').textContent).toBe(
+        'call.lobby.error.generic',
+      ),
+    );
+    failCapture(new DOMException('no camera', 'NotFoundError'));
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(navigator.mediaDevices.getUserMedia).toHaveBeenCalledOnce();
+  });
+
   it('starts capture within the tap and stops it when guest sign-in fails', async () => {
     const { camera, microphone } = setupMediaDevices();
     vi.spyOn(console, 'error').mockImplementation(() => {});

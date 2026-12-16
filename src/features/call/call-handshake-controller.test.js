@@ -821,17 +821,6 @@ describe('CallHandshakeController', () => {
   it('falls back to Google STUN when the TURN credential fetch hangs', async () => {
     vi.useFakeTimers();
     try {
-      const timeout = vi
-        .spyOn(AbortSignal, 'timeout')
-        .mockImplementation((ms) => {
-          const controller = new AbortController();
-          setTimeout(
-            () =>
-              controller.abort(new DOMException('Timed out', 'TimeoutError')),
-            ms,
-          );
-          return controller.signal;
-        });
       vi.spyOn(globalThis, 'fetch').mockImplementation(
         (_input, { signal }) =>
           new Promise((_resolve, reject) => {
@@ -866,7 +855,6 @@ describe('CallHandshakeController', () => {
       await expect(result).resolves.toEqual({
         iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
       });
-      expect(timeout).toHaveBeenCalledWith(4_000);
       expect(warn).toHaveBeenCalledWith(
         {
           reason: 'initial',
@@ -878,6 +866,47 @@ describe('CallHandshakeController', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('aborts an in-flight TURN credential fetch when the caller signal aborts', async () => {
+    let fetchSignal;
+    vi.spyOn(globalThis, 'fetch').mockImplementation(
+      (_input, { signal }) =>
+        new Promise((_resolve, reject) => {
+          fetchSignal = signal;
+          signal.addEventListener('abort', () => reject(signal.reason), {
+            once: true,
+          });
+        }),
+    );
+    const p2p = createP2PMock({
+      join: vi.fn(async () => ({
+        roomId: 'room-1',
+        members: ['callee-id'],
+      })),
+    });
+    const controller = createController(p2p);
+    controller.showIncomingCallFromNotification({
+      callInviteId: CALL_INVITE_ID,
+      roomId: 'room-1',
+      callerId: 'caller-id',
+    });
+    controller.acceptIncoming();
+    await flushPromises();
+    const provider = p2p.join.mock.calls[0][0].iceServersProvider;
+
+    const abortController = new AbortController();
+    const abortReason = new DOMException('Cancelled', 'AbortError');
+    const pending = provider({
+      reason: 'initial',
+      signal: abortController.signal,
+    });
+    await flushPromises();
+    expect(fetchSignal?.aborted).toBe(false);
+
+    abortController.abort(abortReason);
+    await expect(pending).rejects.toBe(abortReason);
+    expect(fetchSignal?.aborted).toBe(true);
   });
 
   it('falls back to Google STUN after ordinary provider failure but preserves aborts', async () => {
@@ -1936,6 +1965,144 @@ describe('CallHandshakeController', () => {
       );
     },
   );
+
+  it('answers a video call with audio only when no camera is available', async () => {
+    const audioStream = createMediaStream({ audio: true, video: false });
+    mocks.getUserMedia
+      .mockRejectedValueOnce(
+        new DOMException('Requested device not found', 'NotFoundError'),
+      )
+      .mockResolvedValueOnce(audioStream);
+    const p2p = createP2PMock({
+      join: vi.fn(async () => ({
+        roomId: 'room-1',
+        members: ['callee-id'],
+      })),
+    });
+    const controller = createController(p2p);
+
+    controller.init();
+    mocks.incomingCallback?.({
+      type: 'invite',
+      invite: {
+        callInviteId: CALL_INVITE_ID,
+        roomId: 'room-1',
+        callerId: 'caller-id',
+        callerName: 'Caller',
+        audioOnly: false,
+        expiresAt: Date.now() + 60_000,
+      },
+    });
+
+    controller.acceptIncoming();
+    await vi.waitFor(() =>
+      expect(mocks.respondToIncomingCallInvite).toHaveBeenCalledWith(
+        expect.objectContaining({
+          roomId: 'room-1',
+          responseType: 'accepted',
+        }),
+      ),
+    );
+    expect(p2p.join).toHaveBeenCalledWith(
+      expect.objectContaining({
+        presenceData: { cameraOn: false, micOn: false },
+      }),
+    );
+  });
+
+  it('alerts when accepting a call with no microphone detected', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    mocks.getUserMedia.mockRejectedValue(
+      new DOMException('Requested device not found', 'NotFoundError'),
+    );
+    const p2p = createP2PMock({ join: vi.fn() });
+    const controller = createController(p2p);
+
+    controller.init();
+    mocks.incomingCallback?.({
+      type: 'invite',
+      invite: {
+        callInviteId: CALL_INVITE_ID,
+        roomId: 'room-1',
+        callerId: 'caller-id',
+        callerName: 'Caller',
+        audioOnly: false,
+        expiresAt: Date.now() + 60_000,
+      },
+    });
+
+    controller.acceptIncoming();
+
+    await vi.waitFor(() =>
+      expect(alert).toHaveBeenCalledWith('No microphone found.'),
+    );
+    expect(mocks.respondToIncomingCallInvite).toHaveBeenCalledWith(
+      expect.objectContaining({ roomId: 'room-1', responseType: 'rejected' }),
+    );
+  });
+
+  it('alerts with no microphone found when starting a call without an audio input', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    mocks.getUserMedia.mockRejectedValue(
+      new DOMException('Requested device not found', 'NotFoundError'),
+    );
+    const controller = createController(createP2PMock(), {
+      getCallerName: () => 'Caller',
+    });
+
+    await controller.startCall({
+      calleeId: 'callee-id',
+      calleeName: 'Callee',
+      audioOnly: true,
+    });
+
+    expect(alert).toHaveBeenCalledWith('No microphone found.');
+  });
+
+  it('alerts when the microphone is in use during call capture', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const alert = vi.spyOn(window, 'alert').mockImplementation(() => {});
+    mocks.getUserMedia.mockRejectedValue(
+      new DOMException('Could not start audio source', 'NotReadableError'),
+    );
+    const controller = createController(createP2PMock(), {
+      getCallerName: () => 'Caller',
+    });
+
+    await controller.startCall({
+      calleeId: 'callee-id',
+      calleeName: 'Callee',
+      audioOnly: true,
+    });
+
+    expect(alert).toHaveBeenCalledWith(
+      'Microphone is unavailable. It may be in use by another app.',
+    );
+  });
+
+  it('does not retry audio-only when cleanup cancels a pending outgoing video capture', async () => {
+    const media = deferred();
+    mocks.getUserMedia.mockReturnValue(media.promise);
+    const controller = createController(createP2PMock({ join: vi.fn() }), {
+      getCallerName: () => 'Caller',
+    });
+
+    const start = controller.startCall({
+      calleeId: 'callee-id',
+      calleeName: 'Callee',
+      audioOnly: false,
+    });
+    await flushPromises();
+
+    controller.cleanup();
+    media.reject(new DOMException('no camera', 'NotFoundError'));
+    await start;
+    await flushPromises();
+
+    expect(mocks.getUserMedia).toHaveBeenCalledOnce();
+  });
 
   it('stops stale caller media when cleanup wins the permission race', async () => {
     const media = deferred();

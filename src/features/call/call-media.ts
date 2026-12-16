@@ -20,6 +20,51 @@ import { trackSendQuality } from './send-quality';
 export const MICROPHONE_SLOT_ID = 'microphone';
 export const PRIMARY_VIDEO_SLOT_ID = 'primary-video';
 
+const CAMERA_FALLBACK_ERRORS = new Set([
+  'NotFoundError',
+  'OverconstrainedError',
+  'NotReadableError',
+]);
+
+export function getMediaErrorName(err: unknown): string | undefined {
+  if (err instanceof Error || err instanceof DOMException) {
+    return err.name;
+  }
+  return undefined;
+}
+
+/**
+ * Acquires local call media. When a video call fails because no camera is
+ * available or readable, falls back to audio-only so users without a webcam
+ * can still join with camera off and receive remote video.
+ */
+export function captureCallLocalStream(
+  audioOnly = false,
+  signal?: AbortSignal,
+): Promise<MediaStream> {
+  let audio: MediaTrackConstraints;
+  let initial: Promise<MediaStream>;
+  try {
+    audio = getAudioConstraints();
+    // Start synchronously so iOS keeps the request within the tap's transient
+    // user activation.
+    initial = navigator.mediaDevices.getUserMedia({
+      video: audioOnly ? false : getVideoConstraints(),
+      audio,
+    });
+  } catch (err) {
+    return Promise.reject(err);
+  }
+  if (audioOnly) return initial;
+  return initial.catch((err: unknown) => {
+    const name = getMediaErrorName(err);
+    if (!signal?.aborted && name && CAMERA_FALLBACK_ERRORS.has(name)) {
+      return navigator.mediaDevices.getUserMedia({ video: false, audio });
+    }
+    throw err;
+  });
+}
+
 const cameraKey = (device: MediaDeviceInfo) =>
   device.groupId || device.deviceId;
 
