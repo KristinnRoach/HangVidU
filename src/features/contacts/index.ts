@@ -1,3 +1,4 @@
+import { subscribeToWakeSignals } from '@realtime';
 import { subscribe } from '@shared/events/index.js';
 import { createSingleFlightSetup } from '@shared/utils/create-single-flight-setup.js';
 import {
@@ -11,6 +12,7 @@ export { AddContactButton } from './components/AddContactButton.js';
 export { hasPendingReferral } from './referrals/referral-handler.js';
 
 let inviteCleanup: () => void = () => {};
+let wakeCleanup: () => void = () => {};
 let authSessionVersion = 0;
 
 function runInviteCleanup() {
@@ -22,10 +24,38 @@ function runInviteCleanup() {
   inviteCleanup = () => {};
 }
 
+function stopWakeRetry() {
+  try {
+    wakeCleanup();
+  } catch (error) {
+    console.warn('[contacts] wake cleanup failed:', error);
+  }
+  wakeCleanup = () => {};
+}
+
 async function handleLoggedIn() {
   const sessionVersion = ++authSessionVersion;
   runInviteCleanup();
+  stopWakeRetry();
+
   try {
+    // Start the invite listener immediately: it has no ordering dependency on
+    // contacts hydration or referral processing, so a slow or timed-out startup
+    // fetch does not block incoming invites.
+    const maybeInviteCleanup = setupInviteListener();
+    if (typeof maybeInviteCleanup === 'function') {
+      inviteCleanup = maybeInviteCleanup;
+    }
+
+    // Retry a failed contacts load on online/foreground wake. hydrateContacts()
+    // is single-flight and short-circuits once hydrated for the current user.
+    wakeCleanup = subscribeToWakeSignals(() => {
+      if (sessionVersion !== authSessionVersion) return;
+      void hydrateContacts().catch((e) =>
+        console.warn('[contacts] hydrate on wake failed:', e),
+      );
+    });
+
     await processReferral().catch((e) =>
       console.warn('[contacts] processReferral failed:', e),
     );
@@ -34,12 +64,6 @@ async function handleLoggedIn() {
     await hydrateContacts().catch((e) =>
       console.warn('[contacts] hydrate on login failed:', e),
     );
-    if (sessionVersion !== authSessionVersion) return;
-
-    const maybeInviteCleanup = setupInviteListener();
-    if (typeof maybeInviteCleanup === 'function') {
-      inviteCleanup = maybeInviteCleanup;
-    }
   } catch (error) {
     console.warn('[contacts] logged-in handler failed:', error);
   }
@@ -49,6 +73,7 @@ function handleLoggedOut() {
   try {
     authSessionVersion += 1;
     runInviteCleanup();
+    stopWakeRetry();
     resetContacts();
   } catch (error) {
     console.warn('[contacts] logout teardown failed:', error);
@@ -58,9 +83,14 @@ function handleLoggedOut() {
 function stopContacts() {
   authSessionVersion += 1;
   runInviteCleanup();
+  stopWakeRetry();
 }
 
-async function hydrateOnReady() {
+async function hydrateOnReady(payload?: { state?: { isLoggedIn?: boolean } }) {
+  // Logged-in sessions immediately receive evt:auth:session:logged-in, which
+  // runs hydrateContacts() once. Skip here so a startup timeout doesn't burn
+  // two consecutive 8s attempts.
+  if (payload?.state?.isLoggedIn) return;
   try {
     await hydrateContacts();
   } catch (error) {

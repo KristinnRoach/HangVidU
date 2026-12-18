@@ -1,7 +1,7 @@
 import { getLoggedInUserId, getLoggedInUserToken } from '@auth';
 import { showToast } from '@components/toast';
 import { getHangViduApiBaseUrl } from '../../../infra/hangvidu-api-url.js';
-import { subscribeToUserMailbox } from '@realtime';
+import { subscribeToUserMailbox, subscribeToWakeSignals } from '@realtime';
 import { dispatchCommand } from '@shared/events/index.js';
 import { t } from '@shared/i18n/index.js';
 import { reloadContacts } from '../../../stores/contacts-store.js';
@@ -58,13 +58,16 @@ async function showRequestNotification(request) {
   });
 }
 
-async function syncIncomingRequests() {
+async function syncIncomingRequests(isStopped = () => false) {
   const requests = await listIncomingContactRequests();
+  if (isStopped()) return;
   const activeNotificationIds = new Set();
   for (const request of requests) {
+    if (isStopped()) return;
     if (request?.fromId) activeNotificationIds.add(`invite-${request.fromId}`);
     await showRequestNotification(request);
   }
+  if (isStopped()) return;
   for (const notificationId of pendingNotificationIds) {
     if (activeNotificationIds.has(notificationId)) continue;
     dispatchCommand('cmd:app-notifications:invite:remove', { notificationId });
@@ -74,11 +77,43 @@ async function syncIncomingRequests() {
 }
 
 export function setupInviteListener() {
-  void syncIncomingRequests().catch((error) =>
-    console.warn('[CONTACT REQUESTS] Initial sync failed:', error),
-  );
+  let stopped = false;
+  let initialSyncSucceeded = false;
+  let syncInFlight = false;
+  let syncQueued = false;
 
-  const unsubscribe = subscribeToUserMailbox(
+  const runSync = async (label) => {
+    if (stopped) return;
+    if (syncInFlight) {
+      syncQueued = true;
+      return;
+    }
+    syncInFlight = true;
+    try {
+      await syncIncomingRequests(() => stopped);
+      if (!stopped) initialSyncSucceeded = true;
+    } catch (error) {
+      if (!stopped) console.warn(`[CONTACT REQUESTS] ${label} failed:`, error);
+    } finally {
+      syncInFlight = false;
+      if (syncQueued && !stopped) {
+        syncQueued = false;
+        void runSync('Queued sync');
+      }
+    }
+  };
+
+  void runSync('Initial sync');
+
+  // If the initial sync failed (e.g. startup timeout), retry on online or
+  // foreground wake so already-pending invites recover without a reload.
+  const unsubscribeWake = subscribeToWakeSignals(() => {
+    if (!initialSyncSucceeded) {
+      void runSync('Wake sync');
+    }
+  });
+
+  const unsubscribeMailbox = subscribeToUserMailbox(
     {
       localUID: getLoggedInUserId(),
       baseUrl: getHangViduApiBaseUrl(),
@@ -86,24 +121,27 @@ export function setupInviteListener() {
     },
     (envelope) => {
       if (envelope.t !== 'contact_request') return;
-      void syncIncomingRequests().catch((error) =>
-        console.warn('[CONTACT REQUESTS] Live sync failed:', error),
-      );
+      void runSync('Live sync');
     },
   );
 
   return () => {
+    stopped = true;
     try {
-      unsubscribe();
+      unsubscribeWake();
     } finally {
-      // Dismiss still-pending invite notifications so their accept/decline
-      // callbacks can't fire under the next session (logout / account switch).
-      for (const notificationId of pendingNotificationIds) {
-        dispatchCommand('cmd:app-notifications:invite:remove', {
-          notificationId,
-        });
+      try {
+        unsubscribeMailbox();
+      } finally {
+        // Dismiss still-pending invite notifications so their accept/decline
+        // callbacks can't fire under the next session (logout / account switch).
+        for (const notificationId of pendingNotificationIds) {
+          dispatchCommand('cmd:app-notifications:invite:remove', {
+            notificationId,
+          });
+        }
+        pendingNotificationIds.clear();
       }
-      pendingNotificationIds.clear();
     }
   };
 }

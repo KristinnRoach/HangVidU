@@ -14,6 +14,7 @@ import {
 import { rtdb } from '@infra/firebase-rtdb.js';
 import { getHangViduApiBaseUrl } from '@infra/hangvidu-api-url.js';
 import { hashEmail } from '@lib/utils/email-hash.js';
+import { subscribeToWakeSignals } from '@realtime';
 import { subscribe } from '@shared/events/index.js';
 import {
   createUserProfileRepository,
@@ -123,6 +124,7 @@ function getRequest() {
 const [loggedInUserProfile, setLoggedInUserProfile] =
   createSignal<LoggedInUserProfile | null>(null);
 let subscribedToAuth = false;
+let unsubscribeProfileWake: (() => void) | undefined;
 let inflightProfileLoad: {
   uid: string;
   promise: Promise<LoggedInUserProfile | null>;
@@ -220,6 +222,19 @@ async function hydrateLoggedInUserProfile(
   return next;
 }
 
+function startProfileWakeRetry() {
+  if (unsubscribeProfileWake) return;
+  unsubscribeProfileWake = subscribeToWakeSignals(() => {
+    if (loggedInUserProfile() || !getAuthState().isLoggedIn) return;
+    void loadLoggedInUserProfile().catch(logProfileLoadFailure);
+  });
+}
+
+function stopProfileWakeRetry() {
+  unsubscribeProfileWake?.();
+  unsubscribeProfileWake = undefined;
+}
+
 function setupLoggedInUserProfileSync() {
   if (subscribedToAuth) return;
   subscribedToAuth = true;
@@ -231,14 +246,17 @@ function setupLoggedInUserProfileSync() {
     const uid = (getAuthState().user as AuthUser | null)?.uid;
     const cached = loggedInUserProfile();
     if (cached && cached.uid !== uid) setLoggedInUserProfile(null);
+    startProfileWakeRetry();
     void loadLoggedInUserProfile().catch(logProfileLoadFailure);
   });
   subscribe('evt:auth:session:logged-out', () => {
+    stopProfileWakeRetry();
     inflightProfileLoad = null;
     setLoggedInUserProfile(null);
   });
 
   if (getAuthState().isLoggedIn) {
+    startProfileWakeRetry();
     void loadLoggedInUserProfile().catch(logProfileLoadFailure);
   }
 }

@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 const mocks = vi.hoisted(() => ({
+  authHandlers: new Map(),
+  wakeCallbacks: new Set(),
   authState: {
     isLoggedIn: true,
     user: {
@@ -31,7 +33,17 @@ vi.mock('../auth/index.js', () => ({
 }));
 
 vi.mock('../shared/events/index.js', () => ({
-  subscribe: vi.fn(() => () => {}),
+  subscribe: vi.fn((eventName, handler) => {
+    mocks.authHandlers.set(eventName, handler);
+    return () => mocks.authHandlers.delete(eventName);
+  }),
+}));
+
+vi.mock('@realtime', () => ({
+  subscribeToWakeSignals: vi.fn((cb) => {
+    mocks.wakeCallbacks.add(cb);
+    return () => mocks.wakeCallbacks.delete(cb);
+  }),
 }));
 
 vi.mock('../infra/firebase-rtdb.js', () => ({
@@ -79,6 +91,8 @@ describe('user-profile-store', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
+    mocks.authHandlers.clear();
+    mocks.wakeCallbacks.clear();
     mocks.authState.isLoggedIn = true;
     mocks.authState.user = {
       uid: 'user-1',
@@ -216,5 +230,45 @@ describe('user-profile-store', () => {
     });
 
     expect(mocks.register).toHaveBeenCalledTimes(1);
+  });
+
+  it('retries a failed profile load on wake and unsubscribes on logout', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const existingProfile = {
+      displayName: 'Crystal Quicksand',
+      photoURL: 'https://example.test/photo.jpg',
+      username: 'crystal_quicksand',
+    };
+    mocks.getUserProfile
+      .mockRejectedValueOnce(new Error('signal timed out'))
+      .mockResolvedValue(existingProfile);
+
+    try {
+      const { getLoggedInUserProfile } =
+        await import('./user-profile-store.js');
+
+      await vi.waitFor(() => {
+        expect(mocks.getUserProfile).toHaveBeenCalledTimes(1);
+      });
+      expect(getLoggedInUserProfile()).toBeNull();
+      expect(mocks.wakeCallbacks.size).toBe(1);
+
+      // Wake retries and recovers the profile.
+      for (const cb of mocks.wakeCallbacks) cb();
+      await vi.waitFor(() => {
+        expect(getLoggedInUserProfile()?.username).toBe('crystal_quicksand');
+      });
+
+      const callsAfterRecovery = mocks.getUserProfile.mock.calls.length;
+      // Later wakes are no-ops once the profile is loaded.
+      for (const cb of mocks.wakeCallbacks) cb();
+      await flushAsync();
+      expect(mocks.getUserProfile).toHaveBeenCalledTimes(callsAfterRecovery);
+
+      mocks.authHandlers.get('evt:auth:session:logged-out')?.();
+      expect(mocks.wakeCallbacks.size).toBe(0);
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });
