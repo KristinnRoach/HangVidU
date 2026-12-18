@@ -6,6 +6,8 @@
 import {
   reportApiAuthFailure,
   reportApiOutage,
+  reportApiReachable,
+  reportApiUnreachable,
 } from '../infra/api-auth-failure.js';
 
 const REQUEST_TIMEOUT_MS = 8_000;
@@ -26,20 +28,30 @@ export function createWorkerRequest({ baseUrl, getToken }) {
     const token = await getToken();
     if (!token) throw new Error('not authenticated');
 
-    const res = await fetch(`${base}${path}`, {
-      method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-      },
-      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    });
+    // Queries include reversible email keys; response bodies may echo them.
+    // Diagnostics need only the method, route and status.
+    const route = path.split(/[?#]/, 1)[0];
+    let res;
+    try {
+      res = await fetch(`${base}${path}`, {
+        method,
+        headers: {
+          Authorization: `Bearer ${token}`,
+          ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+        },
+        ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch (error) {
+      reportApiUnreachable(`data:${method} ${route}`, error);
+      throw error;
+    }
+
+    if (res.status < 500) {
+      reportApiReachable();
+    }
 
     if (!res.ok) {
-      // Queries include reversible email keys; response bodies may echo them.
-      // Diagnostics need only the method, route and status.
-      const route = path.split(/[?#]/, 1)[0];
       if (res.status === 401) {
         reportApiAuthFailure(`data:${method} ${route}`, res.status);
       } else if (res.status >= 500) {

@@ -13,6 +13,8 @@ import type {
 import {
   reportApiAuthFailure,
   reportApiOutage,
+  reportApiReachable,
+  reportApiUnreachable,
 } from '../../infra/api-auth-failure.js';
 
 /** Input for sending a message. `messageId` is client-reserved (optimistic id). */
@@ -131,10 +133,20 @@ export function createConversationsClient(
       const online =
         typeof navigator === 'undefined' || navigator.onLine !== false;
       if (method === 'GET' && error instanceof TypeError && online) {
-        res = await doFetch();
+        try {
+          res = await doFetch();
+        } catch (retryError) {
+          reportApiUnreachable(`data:${method} ${path}`, retryError);
+          throw retryError;
+        }
       } else {
+        reportApiUnreachable(`data:${method} ${path}`, error);
         throw error;
       }
+    }
+
+    if (res.status < 500) {
+      reportApiReachable();
     }
 
     if (!res.ok) {

@@ -3,11 +3,15 @@ import { createWorkerRequest } from './worker-request.js';
 import {
   reportApiAuthFailure,
   reportApiOutage,
+  reportApiReachable,
+  reportApiUnreachable,
 } from '../infra/api-auth-failure.js';
 
 vi.mock('../infra/api-auth-failure.js', () => ({
   reportApiAuthFailure: vi.fn(),
   reportApiOutage: vi.fn(),
+  reportApiReachable: vi.fn(),
+  reportApiUnreachable: vi.fn(),
 }));
 
 afterEach(() => {
@@ -44,16 +48,37 @@ describe('Worker request diagnostics', () => {
           status,
         );
         expect(reportApiOutage).not.toHaveBeenCalled();
+        expect(reportApiReachable).toHaveBeenCalledOnce();
       } else if (status === 503) {
         expect(reportApiOutage).toHaveBeenCalledExactlyOnceWith(
           'data:GET /users/lookup',
           status,
         );
         expect(reportApiAuthFailure).not.toHaveBeenCalled();
+        expect(reportApiReachable).not.toHaveBeenCalled();
       } else {
         expect(reportApiAuthFailure).not.toHaveBeenCalled();
         expect(reportApiOutage).not.toHaveBeenCalled();
+        expect(reportApiReachable).toHaveBeenCalledOnce();
       }
     },
   );
+
+  it('reports unreachable on fetch timeout errors', async () => {
+    const timeoutError = Object.assign(new Error('signal timed out'), {
+      name: 'TimeoutError',
+    });
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(timeoutError));
+    const request = createWorkerRequest({
+      baseUrl: 'https://worker.test',
+      getToken: async () => 'token',
+    });
+
+    await expect(request('GET', '/contacts')).rejects.toBe(timeoutError);
+    expect(reportApiUnreachable).toHaveBeenCalledExactlyOnceWith(
+      'data:GET /contacts',
+      timeoutError,
+    );
+    expect(reportApiReachable).not.toHaveBeenCalled();
+  });
 });
