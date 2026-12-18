@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 const mocks = vi.hoisted(() => ({
   wakeCallbacks: new Set<() => void>(),
+  mailboxCallback: null as null | ((envelope: { t: string }) => void),
   mailboxUnsubscribe: vi.fn(),
   dispatchCommand: vi.fn(),
   listIncomingContactRequests: vi.fn(),
@@ -22,7 +23,12 @@ vi.mock('../../../infra/hangvidu-api-url.js', () => ({
 }));
 
 vi.mock('@realtime', () => ({
-  subscribeToUserMailbox: vi.fn(() => mocks.mailboxUnsubscribe),
+  subscribeToUserMailbox: vi.fn(
+    (_options: unknown, cb: (envelope: { t: string }) => void) => {
+      mocks.mailboxCallback = cb;
+      return mocks.mailboxUnsubscribe;
+    },
+  ),
   subscribeToWakeSignals: vi.fn((cb: () => void) => {
     mocks.wakeCallbacks.add(cb);
     return () => mocks.wakeCallbacks.delete(cb);
@@ -52,6 +58,7 @@ describe('setupInviteListener', () => {
     vi.resetModules();
     vi.clearAllMocks();
     mocks.wakeCallbacks.clear();
+    mocks.mailboxCallback = null;
     mocks.reloadContacts.mockResolvedValue(undefined);
   });
 
@@ -119,5 +126,33 @@ describe('setupInviteListener', () => {
       'cmd:app-notifications:invite:add',
       expect.anything(),
     );
+  });
+
+  it('queues one follow-up sync for an invite that arrives mid-sync', async () => {
+    let resolveFirst!: (value: Array<Record<string, string>>) => void;
+    mocks.listIncomingContactRequests
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveFirst = resolve;
+        }),
+      )
+      .mockResolvedValue([]);
+
+    const { setupInviteListener } =
+      await import('../invites/invite-listener.js');
+    const cleanup = setupInviteListener();
+
+    mocks.mailboxCallback?.({ t: 'contact_request' });
+    mocks.mailboxCallback?.({ t: 'contact_request' });
+    expect(mocks.listIncomingContactRequests).toHaveBeenCalledTimes(1);
+
+    resolveFirst([]);
+    await vi.waitFor(() => {
+      expect(mocks.listIncomingContactRequests).toHaveBeenCalledTimes(2);
+    });
+    await Promise.resolve();
+    expect(mocks.listIncomingContactRequests).toHaveBeenCalledTimes(2);
+
+    cleanup();
   });
 });

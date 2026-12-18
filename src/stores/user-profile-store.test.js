@@ -250,11 +250,17 @@ describe('user-profile-store', () => {
       await vi.waitFor(() => {
         expect(mocks.getUserProfile).toHaveBeenCalledTimes(1);
       });
-      expect(getLoggedInUserProfile()).toBeNull();
+      await flushAsync();
       expect(mocks.wakeCallbacks.size).toBe(1);
+      // Reading the profile starts a load itself, so don't read it until the
+      // wake has been shown to start the retry.
+      expect(mocks.getUserProfile).toHaveBeenCalledTimes(1);
 
-      // Wake retries and recovers the profile.
       for (const cb of mocks.wakeCallbacks) cb();
+      await vi.waitFor(() => {
+        expect(mocks.getUserProfile).toHaveBeenCalledTimes(2);
+      });
+      // The wake's load is in flight, so reads below share it.
       await vi.waitFor(() => {
         expect(getLoggedInUserProfile()?.username).toBe('crystal_quicksand');
       });
