@@ -26,6 +26,7 @@ cleanupOutdatedCaches();
 const navigationRoute = new NavigationRoute(
   new NetworkFirst({
     cacheName: 'navigations',
+    networkTimeoutSeconds: 3,
   }),
   {
     denylist: [

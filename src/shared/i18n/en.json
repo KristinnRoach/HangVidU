@@ -156,6 +156,7 @@
   "contact.action.call": "Call {name}",
   "contact.action.edit": "Edit contact",
   "contact.action.delete": "Delete contact",
+  "conversations.load_error": "Failed to load conversations.",
   "conversation.load_error": "Failed to load messages.",
   "conversation.retry": "Try again",
   "conversation.empty": "No messages yet. Say hi!",

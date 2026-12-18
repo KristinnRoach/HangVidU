@@ -33,13 +33,10 @@ export class UserProfileRepository {
    */
   async getUserProfile(userId) {
     if (!userId) return null;
-
-    try {
-      return (await this.adapter.get(userId)) ?? null;
-    } catch (error) {
-      console.error('Failed to fetch user profile:', error);
-      return null;
-    }
+    // Let transport/timeout errors propagate: callers treat `null` as "no
+    // profile yet" and would otherwise overwrite existing D1 fields with seed
+    // defaults on transient failures.
+    return (await this.adapter.get(userId)) ?? null;
   }
 
   /**
@@ -48,12 +45,7 @@ export class UserProfileRepository {
    */
   async saveUserProfile(user) {
     if (!user?.uid) return;
-
-    try {
-      await this.adapter.save(user);
-    } catch (error) {
-      console.error('Failed to save user profile:', error);
-    }
+    await this.adapter.save(user);
   }
 }
 

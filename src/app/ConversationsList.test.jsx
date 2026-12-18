@@ -4,10 +4,12 @@ import { render, cleanup } from '@solidjs/testing-library';
 const mocks = vi.hoisted(() => ({
   byId: {},
   seeded: true,
+  seedError: null,
   activity: new Map(),
   watchUserPresence: vi.fn(() => () => {}),
   dispatchCommand: vi.fn(),
   openConversation: vi.fn(),
+  refreshConversationListState: vi.fn(),
 }));
 
 vi.mock('../stores/contacts-store.js', () => ({
@@ -28,6 +30,8 @@ vi.mock(
     ...(await importOriginal()),
     conversationListState: () => mocks.activity,
     conversationListSeeded: () => mocks.seeded,
+    conversationListSeedError: () => mocks.seedError,
+    refreshConversationListState: mocks.refreshConversationListState,
     getLastReadAt: () => 0,
   }),
 );
@@ -92,6 +96,7 @@ describe('ConversationsList', { timeout: 60000 }, () => {
       'contact-2': contact('contact-2', 'Bob'),
     };
     mocks.seeded = true;
+    mocks.seedError = null;
     mocks.activity = new Map([
       [
         'conversation-1',
@@ -142,6 +147,27 @@ describe('ConversationsList', { timeout: 60000 }, () => {
 
     expect(container.querySelector('[role="status"]')).not.toBeNull();
     expect(container.textContent).not.toContain('contact.none');
+
+    unmount();
+  });
+
+  it('renders an error alert with retry when initial seed fails', async () => {
+    mocks.byId = {};
+    mocks.seeded = false;
+    mocks.seedError = new Error('signal timed out');
+    const { default: ConversationsList } =
+      await import('./ConversationsList.tsx');
+
+    const { container, unmount } = render(() => <ConversationsList />);
+
+    const alert = container.querySelector('[role="alert"]');
+    expect(alert).not.toBeNull();
+    expect(alert?.textContent).toContain('conversations.load_error');
+    expect(container.querySelector('[role="status"]')).toBeNull();
+
+    const retryBtn = alert?.querySelector('button');
+    retryBtn?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(mocks.refreshConversationListState).toHaveBeenCalledOnce();
 
     unmount();
   });
