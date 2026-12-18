@@ -63,16 +63,17 @@ export default function TopBar(props: TopBarProps) {
           ? (props.selectedConversation ?? null)
           : null;
     if (conversation) {
-      return { name: conversationLabel(conversation), photoUrl: null };
+      return {
+        name: conversationLabel(conversation),
+        photoUrl: null,
+        isPendingSelf: false,
+      };
     }
     const profile = getLoggedInUserProfile();
     return {
-      name:
-        profile?.displayName ||
-        profile?.username ||
-        profile?.email ||
-        t('auth.guest_user'),
+      name: profile?.displayName || profile?.username || profile?.email || null,
       photoUrl: profile?.photoURL,
+      isPendingSelf: !profile,
     };
   });
 
@@ -96,7 +97,24 @@ export default function TopBar(props: TopBarProps) {
         <AppLogo />
         {/* keyed: remount on name change so the badge's entry
             animation replays when the shown identity swaps */}
-        <Show when={props.showAuthenticatedUi && identity().name} keyed>
+        <Show
+          when={props.showAuthenticatedUi && identity().name}
+          keyed
+          fallback={
+            <Show when={props.showAuthenticatedUi && identity().isPendingSelf}>
+              <div
+                class='flex min-w-0 flex-1 items-center gap-2 overflow-hidden text-neutral-300'
+                aria-hidden='true'
+                data-testid='identity-placeholder'
+              >
+                <span class='flex size-9 shrink-0 items-center justify-center rounded-full bg-white/5'>
+                  <User class='size-4 text-neutral-400' />
+                </span>
+                <span class='max-sm:hidden h-3.5 w-16 rounded-full bg-white/10' />
+              </div>
+            </Show>
+          }
+        >
           {(name) => (
             <IdentityBadge name={name} photoUrl={identity().photoUrl} />
           )}

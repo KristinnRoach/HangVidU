@@ -217,7 +217,6 @@
   "auth.toggle.to_signup": "Enginn reikningur? Nýskráning",
   "auth.signing_in": "Skrái inn...",
   "auth.signing_out": "Skrái út...",
-  "auth.guest_user": "Gestur",
   "auth.error.generic": "Eitthvað fór úrskeiðis. Reyndu aftur.",
   "auth.error.api_outage": "Netþjónn HangVidU er tímabundið óaðgengilegur. Gögnin þín eru örugg. Reyndu aftur eftir nokkrar mínútur.",
   "auth.error.identifier_required": "Sláðu inn notandanafn eða netfang.",
