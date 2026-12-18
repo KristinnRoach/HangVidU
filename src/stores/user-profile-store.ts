@@ -123,6 +123,10 @@ function getRequest() {
 const [loggedInUserProfile, setLoggedInUserProfile] =
   createSignal<LoggedInUserProfile | null>(null);
 let subscribedToAuth = false;
+let inflightProfileLoad: {
+  uid: string;
+  promise: Promise<LoggedInUserProfile | null>;
+} | null = null;
 
 function logProfileLoadFailure(error: unknown) {
   console.error(
@@ -139,16 +143,25 @@ export function getLoggedInUserProfile(): LoggedInUserProfile | null {
   return cached;
 }
 
-// ponytail: no in-flight dedup — concurrent cache-miss loads may fire a few
-// redundant reads during the brief pre-populate window; the stale-write guard
-// in hydrate keeps the result correct. Add dedup only if those reads matter.
+// Single-flight per uid so concurrent callers (TopBar read + login event)
+// share one hydration pass instead of firing duplicate reads and PUT writes.
 async function loadLoggedInUserProfile(): Promise<LoggedInUserProfile | null> {
   const user = getAuthState().user as AuthUser | null;
   if (!user?.uid) {
+    inflightProfileLoad = null;
     setLoggedInUserProfile(null);
     return null;
   }
-  return hydrateLoggedInUserProfile(user);
+  if (inflightProfileLoad?.uid === user.uid) {
+    return inflightProfileLoad.promise;
+  }
+  const promise = hydrateLoggedInUserProfile(user).finally(() => {
+    if (inflightProfileLoad?.promise === promise) {
+      inflightProfileLoad = null;
+    }
+  });
+  inflightProfileLoad = { uid: user.uid, promise };
+  return promise;
 }
 
 function isCurrentAuthUser(user: AuthUser) {
@@ -221,6 +234,7 @@ function setupLoggedInUserProfileSync() {
     void loadLoggedInUserProfile().catch(logProfileLoadFailure);
   });
   subscribe('evt:auth:session:logged-out', () => {
+    inflightProfileLoad = null;
     setLoggedInUserProfile(null);
   });
 

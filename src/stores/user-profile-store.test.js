@@ -169,4 +169,52 @@ describe('user-profile-store', () => {
     );
     expect(getLoggedInUserProfile()?.username).toBe('crystal_quicksand');
   });
+
+  it('aborts hydration without writing fallback defaults when profile read fails', async () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.getUserProfile.mockRejectedValue(new Error('signal timed out'));
+
+    const { getLoggedInUserProfile } = await import('./user-profile-store.js');
+
+    getLoggedInUserProfile();
+    await flushAsync();
+    await flushAsync();
+
+    expect(mocks.saveUserProfile).not.toHaveBeenCalled();
+    expect(mocks.workerRequest).not.toHaveBeenCalled();
+    expect(mocks.register).not.toHaveBeenCalled();
+    expect(getLoggedInUserProfile()).toBeNull();
+    await flushAsync();
+    errorSpy.mockRestore();
+  });
+
+  it('deduplicates concurrent profile hydration loads for the same user', async () => {
+    const existingProfile = {
+      displayName: 'Crystal Quicksand',
+      photoURL: 'https://example.test/photo.jpg',
+      username: 'crystal_quicksand',
+    };
+    let resolveProfile;
+    mocks.getUserProfile
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          resolveProfile = resolve;
+        }),
+      )
+      .mockResolvedValue(existingProfile);
+
+    const { getLoggedInUserProfile } = await import('./user-profile-store.js');
+
+    // Module setup + two UI reads while in flight should issue only one read.
+    getLoggedInUserProfile();
+    getLoggedInUserProfile();
+    expect(mocks.getUserProfile).toHaveBeenCalledTimes(1);
+
+    resolveProfile(existingProfile);
+    await vi.waitFor(() => {
+      expect(getLoggedInUserProfile()?.username).toBe('crystal_quicksand');
+    });
+
+    expect(mocks.register).toHaveBeenCalledTimes(1);
+  });
 });

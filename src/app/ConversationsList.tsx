@@ -1,13 +1,17 @@
 import { For, Show, createMemo } from 'solid-js';
+import Button from '@components/Button';
+import { LoadBoundary } from '@components/LoadBoundary';
 import { Spinner } from '@components/Spinner';
 import { useI18n } from '@shared/i18n';
 import { getLoggedInUserId } from '@auth';
 import {
   conversationLabel,
+  conversationListSeedError,
   conversationListSeeded,
   conversationListState,
   conversationPeers,
   getLastReadAt,
+  refreshConversationListState,
   shortName,
 } from '@stores/conversation/conversation-list-state';
 import { openConversation } from '@stores/conversation/conversation-store';
@@ -67,11 +71,27 @@ function createConversationRows() {
 export default function ConversationsList() {
   const { t } = useI18n();
   const rows = createConversationRows();
-  const isLoading = () => !conversationListSeeded();
-
   return (
     <div class='conversations-container'>
-      <Show when={!isLoading()} fallback={<Spinner size='2rem' />}>
+      <LoadBoundary
+        loading={!conversationListSeeded() && !conversationListSeedError()}
+        fallback={<Spinner size='2rem' />}
+        error={!conversationListSeeded() ? conversationListSeedError() : null}
+        errorFallback={
+          <div
+            class='flex flex-col items-center gap-3 p-3 text-center'
+            role='alert'
+          >
+            <span>{t('conversations.load_error')}</span>
+            <Button
+              variant='secondary'
+              onClick={() => void refreshConversationListState()}
+            >
+              {t('conversation.retry')}
+            </Button>
+          </div>
+        }
+      >
         <Show
           when={rows().length > 0}
           fallback={
@@ -84,7 +104,7 @@ export default function ConversationsList() {
             <For each={rows()}>{(row) => <ConversationRow row={row} />}</For>
           </div>
         </Show>
-      </Show>
+      </LoadBoundary>
     </div>
   );
 }

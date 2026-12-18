@@ -2,7 +2,11 @@ import { createSignal } from 'solid-js';
 import { getLoggedInUserId, getLoggedInUserToken } from '@auth';
 import { getConversationsClient } from './conversations-client';
 import { getContactById, getContactLabel } from '../contacts-store.js';
-import { closeUserMailbox, subscribeToUserMailbox } from '@realtime';
+import {
+  closeUserMailbox,
+  subscribeToUserMailbox,
+  subscribeToWakeSignals,
+} from '@realtime';
 import { getHangViduApiBaseUrl } from '../../infra/hangvidu-api-url';
 import {
   conversationLastReadAt,
@@ -19,6 +23,7 @@ const [listState, setListState] = createSignal<Map<string, Conversation>>(
   new Map(),
 );
 const [seeded, setSeeded] = createSignal(false);
+const [seedError, setSeedError] = createSignal<unknown>(null);
 const [readVersion, setReadVersion] = createSignal(0);
 // Server-owned read markers (conversationId -> lastReadAt), seeded from
 // GET /conversations. Makes the unread badge cross-device: a read on another
@@ -31,6 +36,7 @@ const [serverLastRead, setServerLastRead] = createSignal<Map<string, number>>(
 /** Reactive: conversationId -> latest list state. Read by app/ConversationsList. */
 export const conversationListState = listState;
 export const conversationListSeeded = seeded;
+export const conversationListSeedError = seedError;
 
 /** Member ids minus the logged-in user. */
 export function conversationPeers(conversation: Conversation): string[] {
@@ -216,8 +222,10 @@ export async function refreshConversationListState(): Promise<void> {
     setListState(new Map());
     setServerLastRead(new Map());
     setSeeded(false);
+    setSeedError(null);
     return;
   }
+  setSeedError(null);
   try {
     const conversations = await getConversationsClient().list();
     if (generation !== refreshGeneration || getLoggedInUserId() !== me) return;
@@ -253,33 +261,37 @@ export async function refreshConversationListState(): Promise<void> {
       }
       return map;
     });
+    setSeedError(null);
     setSeeded(true);
   } catch (error) {
     console.warn('[conversation-list-state] seed failed', error);
+    if (
+      generation === refreshGeneration &&
+      getLoggedInUserId() === me &&
+      !seeded()
+    ) {
+      setSeedError(error);
+    }
   }
 }
 
 let started = false;
 let unsubscribeMailbox: (() => void) | undefined;
-
-function refreshWhenVisible(): void {
-  if (document.visibilityState === 'visible') {
-    void refreshConversationListState();
-  }
-}
+let unsubscribeWake: (() => void) | undefined;
 
 /** Release login-scoped list state and the shared mailbox. */
 export function stopConversationListSync(): void {
+  refreshGeneration++;
   unsubscribeMailbox?.();
   unsubscribeMailbox = undefined;
-  if (typeof document !== 'undefined') {
-    document.removeEventListener('visibilitychange', refreshWhenVisible);
-  }
+  unsubscribeWake?.();
+  unsubscribeWake = undefined;
   closeUserMailbox();
   started = false;
   setListState(new Map());
   setServerLastRead(new Map());
   setSeeded(false);
+  setSeedError(null);
 }
 
 /** Idempotent: seed once + open the live mailbox subscription. */
@@ -313,8 +325,9 @@ export function startConversationListSync(): void {
     },
   );
 
-  // Cheap liveness for anything missed while disconnected (seed is authoritative).
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', refreshWhenVisible);
-  }
+  // Cheap liveness for anything missed while disconnected or after a failed
+  // initial seed (visibility + online wake signals).
+  unsubscribeWake = subscribeToWakeSignals(() => {
+    void refreshConversationListState();
+  });
 }

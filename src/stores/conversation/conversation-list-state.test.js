@@ -22,6 +22,8 @@ vi.mock('../../infra/hangvidu-api-url', () => ({
 import { getLoggedInUserId } from '@auth';
 import { getConversationsClient } from './conversations-client';
 import {
+  conversationListSeedError,
+  conversationListSeeded,
   conversationListState,
   getLastReadAt,
   markConversationRead,
@@ -170,6 +172,58 @@ describe('markConversationRead', () => {
     expect(mocks.unsubscribe).toHaveBeenCalledOnce();
     expect(mocks.close).toHaveBeenCalledOnce();
     expect(mocks.subscribe).toHaveBeenCalledTimes(2);
+  });
+
+  it('surfaces initial seed failure and clears it on retry', async () => {
+    vi.mocked(getLoggedInUserId).mockReturnValue('me');
+    const timeoutError = new Error('signal timed out');
+    let resolveRetry;
+    const list = vi
+      .fn()
+      .mockRejectedValueOnce(timeoutError)
+      .mockReturnValueOnce(new Promise((resolve) => (resolveRetry = resolve)));
+    vi.mocked(getConversationsClient).mockReturnValue({ list });
+
+    await refreshConversationListState();
+    expect(conversationListSeeded()).toBe(false);
+    expect(conversationListSeedError()).toBe(timeoutError);
+
+    const retry = refreshConversationListState();
+    expect(conversationListSeedError()).toBeNull();
+
+    resolveRetry([]);
+    await retry;
+    expect(conversationListSeeded()).toBe(true);
+    expect(conversationListSeedError()).toBeNull();
+  });
+
+  it('keeps the seeded state when a later background refresh fails', async () => {
+    vi.mocked(getLoggedInUserId).mockReturnValue('me');
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockRejectedValueOnce(new Error('signal timed out'));
+    vi.mocked(getConversationsClient).mockReturnValue({ list });
+
+    await refreshConversationListState();
+    expect(conversationListSeeded()).toBe(true);
+
+    await refreshConversationListState();
+    expect(conversationListSeeded()).toBe(true);
+    expect(conversationListSeedError()).toBeNull();
+  });
+
+  it('clears seedError on stopConversationListSync', async () => {
+    vi.mocked(getLoggedInUserId).mockReturnValue('me');
+    vi.mocked(getConversationsClient).mockReturnValue({
+      list: vi.fn().mockRejectedValueOnce(new Error('timeout')),
+    });
+
+    await refreshConversationListState();
+    expect(conversationListSeedError()).toBeInstanceOf(Error);
+
+    stopConversationListSync();
+    expect(conversationListSeedError()).toBeNull();
   });
 });
 
