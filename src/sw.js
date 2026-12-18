@@ -1,7 +1,11 @@
 // src/sw.js
 // Custom Service Worker with Web Push support and Workbox integration
 
-import { precacheAndRoute, cleanupOutdatedCaches } from 'workbox-precaching';
+import {
+  cleanupOutdatedCaches,
+  matchPrecache,
+  precacheAndRoute,
+} from 'workbox-precaching';
 import { NavigationRoute, registerRoute } from 'workbox-routing';
 import { NetworkFirst } from 'workbox-strategies';
 import {
@@ -22,11 +26,20 @@ precacheAndRoute(manifest);
 // Clean up outdated caches
 cleanupOutdatedCaches();
 
-// Navigation fallback for SPA
+// SPA navigations: network first, falling back after 3s (or on failure) to the
+// precached shell. The shell comes from the active worker's precache so it
+// always matches the precached assets; a per-URL HTML cache could outlive a
+// deploy and point at assets the new worker has already removed.
 const navigationRoute = new NavigationRoute(
   new NetworkFirst({
     cacheName: 'navigations',
     networkTimeoutSeconds: 3,
+    plugins: [
+      {
+        cacheWillUpdate: async () => null,
+        cachedResponseWillBeUsed: () => matchPrecache('index.html'),
+      },
+    ],
   }),
   {
     denylist: [
@@ -133,8 +146,11 @@ self.addEventListener('install', () => {
 
 self.addEventListener('activate', (event) => {
   if (import.meta.env.DEV) console.log('[SW] Service worker activated');
-  // Take control of all clients immediately
-  event.waitUntil(self.clients.claim());
+  // Take control of all clients immediately. Drop the per-URL HTML cache that
+  // earlier workers filled; navigations now fall back to the precached shell.
+  event.waitUntil(
+    Promise.all([self.clients.claim(), caches.delete('navigations')]),
+  );
 });
 
 if (import.meta.env.DEV) {
