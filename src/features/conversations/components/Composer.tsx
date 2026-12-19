@@ -4,7 +4,7 @@ import { useI18n } from '@shared/i18n';
 import { Spinner } from '@components/Spinner';
 import { isIOSOrAndroidDevice } from '@lib/utils/detect-device.js';
 import { keepVirtualKeyboardOpenOnTap } from '@shared/utils/ui-utils/keepVirtualKeyboardOpenOnTap.js';
-import { isOffline } from '../../../stores/connectivity-store';
+import { isOffline } from '@stores/connectivity-store';
 import {
   getConversationState,
   sendMessage,

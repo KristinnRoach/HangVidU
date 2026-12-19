@@ -7,7 +7,7 @@ import {
   it,
   vi,
 } from 'vite-plus/test';
-import type { ConnectivityStatus } from '../../../stores/connectivity-store';
+import type { ConnectivityStatus } from '@stores/connectivity-store';
 
 const mocks = vi.hoisted(() => ({
   status: 'online' as ConnectivityStatus,
@@ -26,7 +26,7 @@ const mocks = vi.hoisted(() => ({
   onDropCallback: null as ((files: File[]) => void) | null,
 }));
 
-vi.mock('../../../stores/connectivity-store', () => ({
+vi.mock('@stores/connectivity-store', () => ({
   connectivityStatus: () => mocks.status,
   isOffline: () => mocks.status === 'offline',
 }));
@@ -108,5 +108,26 @@ describe('ConversationPanel connectivity states', () => {
     ]);
 
     expect(mocks.sendFileMessage).not.toHaveBeenCalled();
+  });
+
+  it('stops a multi-file drop when the browser goes offline mid-batch', async () => {
+    const { ConversationPanel } = await import('./ConversationPanel');
+    mocks.sendFileMessage.mockImplementation(async () => {
+      mocks.status = 'offline';
+      return 'sent';
+    });
+
+    render(() => <ConversationPanel visible={true} />);
+    mocks.onDropCallback?.([
+      new File(['a'], 'a.txt', { type: 'text/plain' }),
+      new File(['b'], 'b.txt', { type: 'text/plain' }),
+    ]);
+    await vi.waitFor(() =>
+      expect(mocks.sendFileMessage).toHaveBeenCalledTimes(1),
+    );
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(mocks.sendFileMessage).toHaveBeenCalledTimes(1);
   });
 });

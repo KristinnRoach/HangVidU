@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   sendMessage: vi.fn(),
 }));
 
-vi.mock('../../../stores/connectivity-store', () => ({
+vi.mock('@stores/connectivity-store', () => ({
   isOffline: () => mocks.offline,
 }));
 

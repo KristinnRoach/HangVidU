@@ -8,10 +8,7 @@ import { LoadBoundary } from '../../../components/LoadBoundary';
 import Button from '../../../components/Button';
 // eslint-disable-next-line no-unused-vars -- consumed by the Solid `use:fileDrop` directive
 import { fileDrop } from '@shared/utils/ui-utils/fileDrop/onFileDrop.solid.js';
-import {
-  connectivityStatus,
-  isOffline,
-} from '../../../stores/connectivity-store';
+import { connectivityStatus, isOffline } from '@stores/connectivity-store';
 import {
   getConversationState,
   markActiveConversationRead,
@@ -108,7 +105,12 @@ export function ConversationPanel(props: ConversationPanelProps) {
     const conversationId = state.conversationId;
     if (!props.visible || !conversationId || isOffline()) return;
     for (const file of files) {
-      if (!props.visible || state.conversationId !== conversationId) break;
+      if (
+        !props.visible ||
+        state.conversationId !== conversationId ||
+        isOffline()
+      )
+        break;
       const result = await sendFileMessage(file);
       if (result === 'empty-file') window.alert(t('conversation.file_empty'));
       else if (result === 'too-large')
