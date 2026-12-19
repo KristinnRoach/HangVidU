@@ -145,12 +145,9 @@ export function createConversationsClient(
       }
     }
 
-    if (res.status < 500) {
-      reportApiReachable();
-    }
-
     if (!res.ok) {
       const detail = await res.text().catch(() => '');
+      if (res.status < 500) reportApiReachable();
       if (res.status === 401) {
         reportApiAuthFailure(`data:${method} ${path}`, res.status, detail);
       } else if (res.status >= 500) {
@@ -162,7 +159,14 @@ export function createConversationsClient(
       err.status = res.status;
       throw err;
     }
-    return res.json() as Promise<T>;
+    try {
+      const data = (await res.json()) as T;
+      reportApiReachable();
+      return data;
+    } catch (error) {
+      reportApiUnreachable(error);
+      throw error;
+    }
   }
 
   return {

@@ -78,4 +78,26 @@ describe('Worker request diagnostics', () => {
     expect(reportApiUnreachable).toHaveBeenCalledExactlyOnceWith(timeoutError);
     expect(reportApiReachable).not.toHaveBeenCalled();
   });
+
+  it('reports unreachable when response-body reading times out', async () => {
+    const timeoutError = Object.assign(new Error('signal timed out'), {
+      name: 'TimeoutError',
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        status: 200,
+        json: () => Promise.reject(timeoutError),
+      }),
+    );
+    const request = createWorkerRequest({
+      baseUrl: 'https://worker.test',
+      getToken: async () => 'token',
+    });
+
+    await expect(request('GET', '/contacts')).rejects.toBe(timeoutError);
+    expect(reportApiUnreachable).toHaveBeenCalledExactlyOnceWith(timeoutError);
+    expect(reportApiReachable).not.toHaveBeenCalled();
+  });
 });

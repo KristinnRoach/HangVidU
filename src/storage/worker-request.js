@@ -44,14 +44,11 @@ export function createWorkerRequest({ baseUrl, getToken }) {
       throw error;
     }
 
-    if (res.status < 500) {
-      reportApiReachable();
-    }
-
     if (!res.ok) {
       // Queries include reversible email keys; response bodies may echo them.
       // Diagnostics need only the method, route and status.
       const route = path.split(/[?#]/, 1)[0];
+      if (res.status < 500) reportApiReachable();
       if (res.status === 401) {
         reportApiAuthFailure(`data:${method} ${route}`, res.status);
       } else if (res.status >= 500) {
@@ -61,7 +58,17 @@ export function createWorkerRequest({ baseUrl, getToken }) {
       err.status = res.status;
       throw err;
     }
-    if (res.status === 204) return null;
-    return res.json();
+    if (res.status === 204) {
+      reportApiReachable();
+      return null;
+    }
+    try {
+      const data = await res.json();
+      reportApiReachable();
+      return data;
+    } catch (error) {
+      reportApiUnreachable(error);
+      throw error;
+    }
   };
 }
