@@ -13,8 +13,8 @@
   },
   "dependencies": {
     "@google-cloud/functions-framework": "^5.0.5",
-    "firebase-admin": "^14.6.0",
-    "firebase-functions": "^7.4.0",
+    "firebase-admin": "^14.7.0",
+    "firebase-functions": "^7.4.1",
     "web-push": "^4.0.0"
   },
   "overrides": {
