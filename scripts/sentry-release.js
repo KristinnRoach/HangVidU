@@ -63,6 +63,7 @@ if (runDirectly) {
         stdio: 'inherit',
         env: {
           ...process.env,
+          SENTRY_FORCE_ENV_TOKEN: '1',
           SENTRY_ORG: 'kristinn-roach',
           SENTRY_PROJECT: 'hangvidu',
         },
