@@ -57,12 +57,13 @@ if (runDirectly) {
     );
   } else {
     execFileSync(
-      'sentry-cli',
-      ['releases', 'deploys', version, 'new', '-e', 'production'],
+      'sentry',
+      ['release', 'deploy', `kristinn-roach/${version}`, 'production'],
       {
         stdio: 'inherit',
         env: {
           ...process.env,
+          SENTRY_FORCE_ENV_TOKEN: '1',
           SENTRY_ORG: 'kristinn-roach',
           SENTRY_PROJECT: 'hangvidu',
         },
