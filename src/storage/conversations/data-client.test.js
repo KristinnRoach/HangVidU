@@ -1,5 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { createConversationsClient } from './data-client.js';
+import {
+  reportApiReachable,
+  reportApiUnreachable,
+} from '../../infra/api-auth-failure.js';
+
+vi.mock('../../infra/api-auth-failure.js', () => ({
+  reportApiAuthFailure: vi.fn(),
+  reportApiOutage: vi.fn(),
+  reportApiReachable: vi.fn(),
+  reportApiUnreachable: vi.fn(),
+}));
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -11,6 +22,7 @@ function jsonResponse(body, status = 200) {
 describe('createConversationsClient GET retry', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.clearAllMocks();
   });
 
   it('retries an idempotent GET once on a network TypeError while online', async () => {
@@ -28,6 +40,8 @@ describe('createConversationsClient GET retry', () => {
 
     await expect(client.loadMessages('c1')).resolves.toEqual([{ id: 'm1' }]);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(reportApiUnreachable).not.toHaveBeenCalled();
+    expect(reportApiReachable).toHaveBeenCalledOnce();
   });
 
   it('stops after one GET retry and propagates the second error', async () => {
@@ -47,6 +61,7 @@ describe('createConversationsClient GET retry', () => {
 
     await expect(client.loadMessages('c1')).rejects.toBe(secondError);
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(reportApiUnreachable).toHaveBeenCalledExactlyOnceWith(secondError);
   });
 
   it('does not retry a GET when the browser reports offline', async () => {

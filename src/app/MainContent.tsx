@@ -9,6 +9,7 @@ import LocaleToggle from '../components/LocaleToggle';
 
 import PublicHomepage from './PublicHomepage';
 import TopBar, { type ViewMode } from './TopBar';
+import ConnectivityBanner from './ConnectivityBanner';
 import { ActiveCallRoom, CallDialogs, useCallHandshake } from '@features/call';
 import ConversationsList from './ConversationsList';
 import { ConversationPanel } from '@features/conversations';
@@ -128,6 +129,10 @@ export default function MainContent() {
           showAuthenticatedUi={showAuthenticatedUi()}
           visible={headerVisible.visible()}
         />
+
+        <Show when={p2p.state() === 'idle'}>
+          <ConnectivityBanner />
+        </Show>
 
         <main id='main-content' class={mainStyles.mainContent}>
           <CallDialogs />

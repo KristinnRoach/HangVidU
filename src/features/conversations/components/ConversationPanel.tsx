@@ -9,6 +9,10 @@ import Button from '../../../components/Button';
 // eslint-disable-next-line no-unused-vars -- consumed by the Solid `use:fileDrop` directive
 import { fileDrop } from '@shared/utils/ui-utils/fileDrop/onFileDrop.solid.js';
 import {
+  connectivityLoadErrorKey,
+  isOffline,
+} from '@stores/connectivity-store';
+import {
   getConversationState,
   markActiveConversationRead,
   retryLoadMessages,
@@ -64,6 +68,7 @@ export function ConversationPanel(props: ConversationPanelProps) {
         (event) =>
           props.visible &&
           !!state.conversationId &&
+          !isOffline() &&
           !state.sending &&
           !state.preparingFile &&
           acceptsFilePasteTarget(event, panelEl, inputEl),
@@ -103,7 +108,12 @@ export function ConversationPanel(props: ConversationPanelProps) {
     const conversationId = state.conversationId;
     if (!props.visible || !conversationId) return;
     for (const file of files) {
-      if (!props.visible || state.conversationId !== conversationId) break;
+      if (
+        !props.visible ||
+        state.conversationId !== conversationId ||
+        isOffline()
+      )
+        break;
       const result = await sendFileMessage(file);
       if (result === 'empty-file') window.alert(t('conversation.file_empty'));
       else if (result === 'too-large')
@@ -137,7 +147,9 @@ export function ConversationPanel(props: ConversationPanelProps) {
           error={state.historyError}
           errorFallback={
             <div class={`${styles.messagesEmpty} flex-col gap-3`} role='alert'>
-              <span>{t('conversation.load_error')}</span>
+              <span>
+                {t(connectivityLoadErrorKey('conversation.load_error'))}
+              </span>
               <Button
                 ref={retryButtonEl}
                 variant='secondary'

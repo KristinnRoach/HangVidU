@@ -4,6 +4,7 @@ import { useI18n } from '@shared/i18n';
 import { Spinner } from '@components/Spinner';
 import { isIOSOrAndroidDevice } from '@lib/utils/detect-device.js';
 import { keepVirtualKeyboardOpenOnTap } from '@shared/utils/ui-utils/keepVirtualKeyboardOpenOnTap.js';
+import { isOffline } from '@stores/connectivity-store';
 import {
   getConversationState,
   sendMessage,
@@ -27,6 +28,7 @@ export function Composer(props: ComposerProps) {
   let sendButtonCleanup: (() => void) | undefined;
 
   const busy = () => state.sending || state.preparingFile;
+  const sendDisabled = () => busy() || isOffline();
 
   function attachSendButton(el: HTMLButtonElement) {
     sendButtonCleanup?.();
@@ -42,7 +44,7 @@ export function Composer(props: ComposerProps) {
 
   function onSubmit(e: SubmitEvent) {
     e.preventDefault();
-    if (busy()) return;
+    if (sendDisabled()) return;
 
     void sendMessage();
     // Defensive refocus within the tap gesture so the iOS virtual keyboard
@@ -68,7 +70,7 @@ export function Composer(props: ComposerProps) {
       return;
 
     e.preventDefault();
-    if (busy()) return;
+    if (sendDisabled()) return;
 
     e.currentTarget.form?.requestSubmit();
   }
@@ -87,7 +89,7 @@ export function Composer(props: ComposerProps) {
         type='button'
         aria-label={t('conversation.attach_file')}
         title={t('conversation.attach_file')}
-        disabled={busy()}
+        disabled={sendDisabled()}
         aria-busy={state.preparingFile || undefined}
         onClick={() => fileInputEl?.click()}
       >
@@ -115,7 +117,7 @@ export function Composer(props: ComposerProps) {
         ref={attachSendButton}
         class={styles.send}
         type='submit'
-        disabled={!state.draft.trim() || busy()}
+        disabled={!state.draft.trim() || sendDisabled()}
       >
         {t('conversation.send')}
       </button>
