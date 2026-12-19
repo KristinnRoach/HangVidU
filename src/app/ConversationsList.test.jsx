@@ -5,16 +5,11 @@ const mocks = vi.hoisted(() => ({
   byId: {},
   seeded: true,
   seedError: null,
-  connectivity: 'online',
   activity: new Map(),
   watchUserPresence: vi.fn(() => () => {}),
   dispatchCommand: vi.fn(),
   openConversation: vi.fn(),
   refreshConversationListState: vi.fn(),
-}));
-
-vi.mock('@stores/connectivity-store', () => ({
-  connectivityStatus: () => mocks.connectivity,
 }));
 
 vi.mock('../stores/contacts-store.js', () => ({
@@ -102,7 +97,6 @@ describe('ConversationsList', { timeout: 60000 }, () => {
     };
     mocks.seeded = true;
     mocks.seedError = null;
-    mocks.connectivity = 'online';
     mocks.activity = new Map([
       [
         'conversation-1',
@@ -176,28 +170,6 @@ describe('ConversationsList', { timeout: 60000 }, () => {
     expect(mocks.refreshConversationListState).toHaveBeenCalledOnce();
 
     unmount();
-  });
-
-  it('uses offline and unreachable copy for initial seed errors', async () => {
-    mocks.byId = {};
-    mocks.seeded = false;
-    mocks.seedError = new Error('signal timed out');
-    const { default: ConversationsList } =
-      await import('./ConversationsList.tsx');
-
-    mocks.connectivity = 'offline';
-    const offlineRender = render(() => <ConversationsList />);
-    expect(
-      offlineRender.container.querySelector('[role="alert"]')?.textContent,
-    ).toContain('connectivity.load_error_offline');
-    offlineRender.unmount();
-
-    mocks.connectivity = 'unreachable';
-    const unreachableRender = render(() => <ConversationsList />);
-    expect(
-      unreachableRender.container.querySelector('[role="alert"]')?.textContent,
-    ).toContain('connectivity.load_error_unreachable');
-    unreachableRender.unmount();
   });
 
   it('opens the direct conversation on row click', async () => {

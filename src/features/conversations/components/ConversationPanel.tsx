@@ -8,7 +8,10 @@ import { LoadBoundary } from '../../../components/LoadBoundary';
 import Button from '../../../components/Button';
 // eslint-disable-next-line no-unused-vars -- consumed by the Solid `use:fileDrop` directive
 import { fileDrop } from '@shared/utils/ui-utils/fileDrop/onFileDrop.solid.js';
-import { connectivityStatus, isOffline } from '@stores/connectivity-store';
+import {
+  connectivityLoadErrorKey,
+  isOffline,
+} from '@stores/connectivity-store';
 import {
   getConversationState,
   markActiveConversationRead,
@@ -103,7 +106,7 @@ export function ConversationPanel(props: ConversationPanelProps) {
   // TODO: switch to a single message carrying a MessageAttachment[] (Option B).
   async function submitFiles(files: File[]) {
     const conversationId = state.conversationId;
-    if (!props.visible || !conversationId || isOffline()) return;
+    if (!props.visible || !conversationId) return;
     for (const file of files) {
       if (
         !props.visible ||
@@ -121,14 +124,6 @@ export function ConversationPanel(props: ConversationPanelProps) {
       inputEl?.focus();
     }
   }
-
-  const loadErrorMessage = () => {
-    const status = connectivityStatus();
-    if (status === 'offline') return t('connectivity.load_error_offline');
-    if (status === 'unreachable')
-      return t('connectivity.load_error_unreachable');
-    return t('conversation.load_error');
-  };
 
   return (
     <div
@@ -152,7 +147,9 @@ export function ConversationPanel(props: ConversationPanelProps) {
           error={state.historyError}
           errorFallback={
             <div class={`${styles.messagesEmpty} flex-col gap-3`} role='alert'>
-              <span>{loadErrorMessage()}</span>
+              <span>
+                {t(connectivityLoadErrorKey('conversation.load_error'))}
+              </span>
               <Button
                 ref={retryButtonEl}
                 variant='secondary'

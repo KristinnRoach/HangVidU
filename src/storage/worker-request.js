@@ -28,9 +28,6 @@ export function createWorkerRequest({ baseUrl, getToken }) {
     const token = await getToken();
     if (!token) throw new Error('not authenticated');
 
-    // Queries include reversible email keys; response bodies may echo them.
-    // Diagnostics need only the method, route and status.
-    const route = path.split(/[?#]/, 1)[0];
     let res;
     try {
       res = await fetch(`${base}${path}`, {
@@ -43,7 +40,7 @@ export function createWorkerRequest({ baseUrl, getToken }) {
         signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (error) {
-      reportApiUnreachable(`data:${method} ${route}`, error);
+      reportApiUnreachable(error);
       throw error;
     }
 
@@ -52,6 +49,9 @@ export function createWorkerRequest({ baseUrl, getToken }) {
     }
 
     if (!res.ok) {
+      // Queries include reversible email keys; response bodies may echo them.
+      // Diagnostics need only the method, route and status.
+      const route = path.split(/[?#]/, 1)[0];
       if (res.status === 401) {
         reportApiAuthFailure(`data:${method} ${route}`, res.status);
       } else if (res.status >= 500) {

@@ -136,11 +136,11 @@ export function createConversationsClient(
         try {
           res = await doFetch();
         } catch (retryError) {
-          reportApiUnreachable(`data:${method} ${path}`, retryError);
+          reportApiUnreachable(retryError);
           throw retryError;
         }
       } else {
-        reportApiUnreachable(`data:${method} ${path}`, error);
+        reportApiUnreachable(error);
         throw error;
       }
     }

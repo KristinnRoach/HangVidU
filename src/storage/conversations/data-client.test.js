@@ -61,10 +61,7 @@ describe('createConversationsClient GET retry', () => {
 
     await expect(client.loadMessages('c1')).rejects.toBe(secondError);
     expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(reportApiUnreachable).toHaveBeenCalledExactlyOnceWith(
-      'data:GET /conversations/c1/messages',
-      secondError,
-    );
+    expect(reportApiUnreachable).toHaveBeenCalledExactlyOnceWith(secondError);
   });
 
   it('does not retry a GET when the browser reports offline', async () => {

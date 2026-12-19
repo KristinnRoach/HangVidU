@@ -7,12 +7,8 @@ import { subscribe } from '@shared/events/index.js';
 
 export type ConnectivityStatus = 'online' | 'offline' | 'unreachable';
 
-function readNavigatorOffline(): boolean {
-  return typeof navigator !== 'undefined' && navigator.onLine === false;
-}
-
 const [browserOffline, setBrowserOffline] = createSignal(
-  readNavigatorOffline(),
+  typeof navigator !== 'undefined' && navigator.onLine === false,
 );
 const [apiUnreachable, setApiUnreachable] = createSignal(false);
 
@@ -25,32 +21,32 @@ export function connectivityStatus(): ConnectivityStatus {
 
 /** True only when the browser explicitly reports itself offline. */
 export function isOffline(): boolean {
-  return connectivityStatus() === 'offline';
+  return browserOffline();
 }
 
-let initialized = false;
-function initConnectivityListeners(): void {
-  if (initialized) return;
-  initialized = true;
+/** i18n key for load errors, falling back to `fallbackKey` when online. */
+export function connectivityLoadErrorKey(fallbackKey: string): string {
+  const status = connectivityStatus();
+  if (status === 'offline') return 'connectivity.load_error_offline';
+  if (status === 'unreachable') return 'connectivity.load_error_unreachable';
+  return fallbackKey;
+}
 
-  if (typeof window !== 'undefined') {
-    window.addEventListener('offline', () => {
-      setBrowserOffline(true);
-    });
-    window.addEventListener('online', () => {
-      setBrowserOffline(false);
-      // Wake-signal subscribers immediately retry failed startup/list loads;
-      // if the server is still unreachable those retries re-set the state.
-      setApiUnreachable(false);
-    });
-  }
-
-  subscribe('evt:api:connectivity:failed', () => {
-    setApiUnreachable(true);
+if (typeof window !== 'undefined') {
+  window.addEventListener('offline', () => {
+    setBrowserOffline(true);
   });
-  subscribe('evt:api:connectivity:recovered', () => {
+  window.addEventListener('online', () => {
+    setBrowserOffline(false);
+    // Wake-signal subscribers immediately retry failed startup/list loads;
+    // if the server is still unreachable those retries re-set the state.
     setApiUnreachable(false);
   });
 }
 
-initConnectivityListeners();
+subscribe('evt:api:connectivity:failed', () => {
+  setApiUnreachable(true);
+});
+subscribe('evt:api:connectivity:recovered', () => {
+  setApiUnreachable(false);
+});

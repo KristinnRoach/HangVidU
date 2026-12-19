@@ -1,3 +1,4 @@
+import { createSignal } from 'solid-js';
 import { cleanup, render, screen } from '@solidjs/testing-library';
 import {
   afterEach,
@@ -9,14 +10,15 @@ import {
 } from 'vite-plus/test';
 import { Composer } from './Composer';
 
+const [offline, setOffline] = createSignal(false);
+
 const mocks = vi.hoisted(() => ({
   state: { draft: '', sending: false, preparingFile: true },
-  offline: false,
   sendMessage: vi.fn(),
 }));
 
 vi.mock('@stores/connectivity-store', () => ({
-  isOffline: () => mocks.offline,
+  isOffline: () => offline(),
 }));
 
 vi.mock('../../../stores/conversation/conversation-store', () => ({
@@ -32,7 +34,7 @@ vi.mock('@shared/i18n', async (importOriginal) => ({
 describe('Composer', () => {
   beforeEach(() => {
     mocks.state = { draft: '', sending: false, preparingFile: true };
-    mocks.offline = false;
+    setOffline(false);
     vi.clearAllMocks();
   });
 
@@ -51,7 +53,6 @@ describe('Composer', () => {
 
   it('keeps the draft editable while disabling send and attach offline', () => {
     mocks.state = { draft: 'hello', sending: false, preparingFile: false };
-    mocks.offline = true;
 
     const { container } = render(() => <Composer onFiles={() => {}} />);
 
@@ -61,32 +62,17 @@ describe('Composer', () => {
     });
     const send = screen.getByRole('button', { name: 'conversation.send' });
 
+    expect(attach.hasAttribute('disabled')).toBe(false);
+    expect(send.hasAttribute('disabled')).toBe(false);
+
+    setOffline(true);
     expect(textarea.hasAttribute('disabled')).toBe(false);
     expect(attach.hasAttribute('disabled')).toBe(true);
     expect(send.hasAttribute('disabled')).toBe(true);
 
-    const form = container.querySelector('form');
-    form?.dispatchEvent(
-      new Event('submit', { bubbles: true, cancelable: true }),
-    );
+    container
+      .querySelector('form')
+      ?.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     expect(mocks.sendMessage).not.toHaveBeenCalled();
-  });
-
-  it('keeps send and attach enabled when online with a draft', () => {
-    mocks.state = { draft: 'hello', sending: false, preparingFile: false };
-    mocks.offline = false;
-
-    render(() => <Composer onFiles={() => {}} />);
-
-    expect(
-      screen
-        .getByRole('button', { name: 'conversation.attach_file' })
-        .hasAttribute('disabled'),
-    ).toBe(false);
-    expect(
-      screen
-        .getByRole('button', { name: 'conversation.send' })
-        .hasAttribute('disabled'),
-    ).toBe(false);
   });
 });

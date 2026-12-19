@@ -6,9 +6,11 @@ const AUTH_FAILURE_ALERT =
 let hasAlerted = false;
 
 function isUnreachableError(error) {
-  if (error instanceof TypeError) return true;
-  const name = error && typeof error === 'object' ? error.name : undefined;
-  return name === 'TimeoutError' || name === 'AbortError';
+  return (
+    error instanceof TypeError ||
+    error?.name === 'TimeoutError' ||
+    error?.name === 'AbortError'
+  );
 }
 
 export function reportApiAuthFailure(scope, status, detail) {
@@ -23,14 +25,14 @@ export function reportApiAuthFailure(scope, status, detail) {
 export function reportApiOutage(scope, status, detail) {
   const message = `[${scope}] server error ${status}${detail ? `: ${detail}` : ''}`;
   console.error(message);
-  publish('evt:api:connectivity:failed', { reason: 'outage', status });
+  publish('evt:api:connectivity:failed');
 }
 
-export function reportApiUnreachable(scope, error) {
+export function reportApiUnreachable(error) {
   if (!isUnreachableError(error)) return;
-  publish('evt:api:connectivity:failed', { reason: 'unreachable', scope });
+  publish('evt:api:connectivity:failed');
 }
 
 export function reportApiReachable() {
-  publish('evt:api:connectivity:recovered', {});
+  publish('evt:api:connectivity:recovered');
 }

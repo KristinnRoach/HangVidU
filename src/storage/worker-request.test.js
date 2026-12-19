@@ -75,10 +75,7 @@ describe('Worker request diagnostics', () => {
     });
 
     await expect(request('GET', '/contacts')).rejects.toBe(timeoutError);
-    expect(reportApiUnreachable).toHaveBeenCalledExactlyOnceWith(
-      'data:GET /contacts',
-      timeoutError,
-    );
+    expect(reportApiUnreachable).toHaveBeenCalledExactlyOnceWith(timeoutError);
     expect(reportApiReachable).not.toHaveBeenCalled();
   });
 });

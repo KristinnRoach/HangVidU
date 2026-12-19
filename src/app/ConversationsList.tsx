@@ -4,7 +4,7 @@ import { LoadBoundary } from '@components/LoadBoundary';
 import { Spinner } from '@components/Spinner';
 import { useI18n } from '@shared/i18n';
 import { getLoggedInUserId } from '@auth';
-import { connectivityStatus } from '@stores/connectivity-store';
+import { connectivityLoadErrorKey } from '@stores/connectivity-store';
 import {
   conversationLabel,
   conversationListSeedError,
@@ -73,14 +73,6 @@ export default function ConversationsList() {
   const { t } = useI18n();
   const rows = createConversationRows();
 
-  const loadErrorMessage = () => {
-    const status = connectivityStatus();
-    if (status === 'offline') return t('connectivity.load_error_offline');
-    if (status === 'unreachable')
-      return t('connectivity.load_error_unreachable');
-    return t('conversations.load_error');
-  };
-
   return (
     <div class='conversations-container'>
       <LoadBoundary
@@ -92,7 +84,9 @@ export default function ConversationsList() {
             class='flex flex-col items-center gap-3 p-3 text-center'
             role='alert'
           >
-            <span>{loadErrorMessage()}</span>
+            <span>
+              {t(connectivityLoadErrorKey('conversations.load_error'))}
+            </span>
             <Button
               variant='secondary'
               onClick={() => void refreshConversationListState()}

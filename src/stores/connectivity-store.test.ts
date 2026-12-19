@@ -8,73 +8,60 @@ import {
 } from 'vite-plus/test';
 
 describe('connectivity-store', () => {
-  const originalOnLine = Object.getOwnPropertyDescriptor(
-    Navigator.prototype,
-    'onLine',
-  );
-
-  function setNavigatorOnLine(value: boolean) {
-    Object.defineProperty(navigator, 'onLine', {
-      configurable: true,
-      get: () => value,
-    });
-  }
-
   beforeEach(() => {
     vi.resetModules();
-    vi.clearAllMocks();
-    setNavigatorOnLine(true);
   });
 
   afterEach(() => {
-    if (originalOnLine) {
-      Object.defineProperty(Navigator.prototype, 'onLine', originalOnLine);
-    }
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
   });
 
   it('starts offline when navigator.onLine is false', async () => {
-    setNavigatorOnLine(false);
-    const { connectivityStatus, isOffline } =
+    vi.stubGlobal('navigator', { onLine: false });
+    const { connectivityLoadErrorKey, connectivityStatus, isOffline } =
       await import('./connectivity-store');
 
     expect(connectivityStatus()).toBe('offline');
     expect(isOffline()).toBe(true);
+    expect(connectivityLoadErrorKey('fallback.key')).toBe(
+      'connectivity.load_error_offline',
+    );
   });
 
   it('tracks API unreachable failures and clears on recovery without alerting on 5xx', async () => {
     const alertSpy = vi.spyOn(window, 'alert').mockImplementation(() => {});
-    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const { connectivityStatus, isOffline } =
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { connectivityLoadErrorKey, connectivityStatus, isOffline } =
       await import('./connectivity-store');
     const { reportApiOutage, reportApiReachable, reportApiUnreachable } =
       await import('../infra/api-auth-failure.js');
 
     expect(connectivityStatus()).toBe('online');
     expect(isOffline()).toBe(false);
+    expect(connectivityLoadErrorKey('fallback.key')).toBe('fallback.key');
 
     // 5xx outage sets unreachable without popping a blocking window.alert.
     reportApiOutage('data:GET /conversations', 503);
     expect(alertSpy).not.toHaveBeenCalled();
     expect(connectivityStatus()).toBe('unreachable');
+    expect(connectivityLoadErrorKey('fallback.key')).toBe(
+      'connectivity.load_error_unreachable',
+    );
 
     // Any < 500 API response clears unreachable immediately.
     reportApiReachable();
     expect(connectivityStatus()).toBe('online');
 
     // TimeoutError sets unreachable; unrelated errors are ignored.
-    reportApiUnreachable('data:GET /contacts', new Error('plain error'));
+    reportApiUnreachable(new Error('plain error'));
     expect(connectivityStatus()).toBe('online');
 
     const timeoutErr = Object.assign(new Error('signal timed out'), {
       name: 'TimeoutError',
     });
-    reportApiUnreachable('data:GET /contacts', timeoutErr);
+    reportApiUnreachable(timeoutErr);
     expect(connectivityStatus()).toBe('unreachable');
-
-    reportApiReachable();
-    expect(connectivityStatus()).toBe('online');
-    expect(errorSpy).toHaveBeenCalled();
   });
 
   it('prioritizes offline over unreachable and clears both on browser online event', async () => {
@@ -82,10 +69,7 @@ describe('connectivity-store', () => {
     const { reportApiUnreachable } =
       await import('../infra/api-auth-failure.js');
 
-    reportApiUnreachable(
-      'data:GET /messages',
-      new TypeError('Failed to fetch'),
-    );
+    reportApiUnreachable(new TypeError('Failed to fetch'));
     expect(connectivityStatus()).toBe('unreachable');
 
     window.dispatchEvent(new Event('offline'));
