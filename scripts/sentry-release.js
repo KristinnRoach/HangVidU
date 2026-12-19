@@ -57,8 +57,8 @@ if (runDirectly) {
     );
   } else {
     execFileSync(
-      'sentry-cli',
-      ['releases', 'deploys', version, 'new', '-e', 'production'],
+      'sentry',
+      ['release', 'deploy', `kristinn-roach/${version}`, 'production'],
       {
         stdio: 'inherit',
         env: {
