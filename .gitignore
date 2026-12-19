@@ -68,6 +68,7 @@ backups/
 
 # Local misc
 local/
+.worktrees/
 
 # Sentry source map upload token (secret, never commit)
 .env.sentry-build-plugin

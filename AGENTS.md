@@ -15,16 +15,16 @@ old documentation nor nearby legacy code is automatically the desired pattern.
 
 ## Baseline conventions
 
-- Keep changes focused on the requested outcome. Reuse the nearest maintained pattern; add an abstraction only for a concrete need. Remove superseded code in the touched area, not unrelated systems.
+- Keep changes focused on the requested outcome. Reuse the nearest maintained pattern; add an abstraction only for a concrete need. Remove superseded code and orphaned translation keys in the touched area, not unrelated systems.
 - Give state one owner. Expose named actions and read-only views; keep raw setters and persistence internals private. Derive values from their owner instead of keeping competing copies.
 - When a change repeats the same load/update/save or guard sequence in several places, give it one helper in that change rather than a follow-up.
 - Give asynchronous work an explicit lifetime (login, conversation, call, or component). Clean up resources and subscriptions, and reject stale results after that lifetime changes. Surface failures with a useful recovery path.
 - Prefer direct calls for actions and their results. Publish facts through `src/shared/events` when independent consumers react. Existing bus commands remain supported; do not add dispatch layers around ordinary function calls.
-- Use Solid and TypeScript for new application UI and logic. Follow existing file naming and public module entry points. Migrate JS only when it helps the change; do not reorganize folders just to match a preference.
+- Use Solid and TypeScript for new application UI and logic. Follow existing file naming, path aliases (`@stores/*`, `@components/*`, etc.), and public module entry points. Migrate JS only when it helps the change; do not reorganize folders just to match a preference.
 - Use Tailwind for new UI and shared tokens for recurring visual roles. Migrate existing styling one complete component at a time, removing replaced rules. Reuse accessible controls; preserve keyboard, focus, and reduced-motion behaviour.
 - Add focused regression tests for meaningful behaviour changes. Keep browser workarounds and ownership rationale documented; avoid comments that narrate code or prescribe speculative future implementations.
 - Update the authoritative doc when behaviour or a convention changes. Keep plans in the roadmap or issues, not new scattered TODO/specification files. Do not turn deferred roadmap items into work without a task requesting them.
-- PR CI skips the browser compatibility suite; it runs after merge to `main` and daily, and opens an issue if it fails. When a change touches browser-specific behaviour, run `vpr test:compat` locally or dispatch **CI** on the PR branch before merging. Use focused checks while iterating.
+- PR CI skips the browser compatibility suite; it runs after merge to `main` and daily, and opens an issue if it fails. When a change touches browser-specific behaviour, run `vpr test:compat` locally before merging (or dispatch **CI** on the PR branch if local browsers aren't available). Use focused checks while iterating.
 - Create PR titles without prefixes such as `[codex]` unless requested. Leave merging to the user unless explicitly asked to merge.
 - Start titles of issues about the Android Ringer with `Ringer:` so they stay separate from web app work.
 
