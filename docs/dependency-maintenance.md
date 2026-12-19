@@ -36,8 +36,10 @@
   disable auto-merge on already-queued PRs.
 - **Reuse in another repo:** Copy `.github/dependabot.yml` and the two workflows
   in `.github/workflows/`. Adapt workspace paths and `Verify` steps. Enable
-  repository auto-merge and protect the default branch with required up-to-date
-  `Verify` checks (never drop branch protection while auto-merge is enabled).
+  repository auto-merge, protect the default branch with required up-to-date
+  `Verify` checks (never drop branch protection while auto-merge is enabled),
+  and on public repositories add a GitHub Actions event policy allowing
+  `pull_request_target` for `.github/workflows/dependabot-automerge.yml`.
 
 References: [Vite+ upgrades](https://viteplus.dev/guide/upgrade-project),
 [Dependabot automation](https://docs.github.com/en/code-security/tutorials/secure-your-dependencies/automate-dependabot-with-actions),
