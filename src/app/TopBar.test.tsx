@@ -21,6 +21,10 @@ vi.mock('@features/notifications', () => ({
   NotificationsToggle: () => document.createElement('button'),
 }));
 
+vi.mock('@features/settings', () => ({
+  SettingsButton: () => document.createElement('button'),
+}));
+
 vi.mock('@features/call', () => ({
   StartCallButton: () => document.createElement('button'),
 }));
@@ -88,6 +92,8 @@ describe('TopBar', () => {
       photoURL: null,
       username: 'alice',
       email: null,
+      discoverable: true,
+      usernameEditable: true,
     });
 
     expect(
