@@ -51,6 +51,7 @@ type CallHandshakeContextValue = {
   answeringOnLoad: Accessor<boolean>;
   /** Local media for the active call; undefined while idle or connecting. */
   media: Accessor<CallMedia | undefined>;
+  callConversationId: Accessor<string | undefined>;
   inviteOutcome: Accessor<InviteOutcome | null>;
   reconnectStatus: Accessor<CallReconnectStatus>;
   incomingCall: Accessor<MailboxInvite | null>;
@@ -156,6 +157,7 @@ export function CallHandshakeProvider(props: ParentProps) {
   const [reconnectStatus, setReconnectStatus] =
     createSignal<CallReconnectStatus>('connected');
   const [answeringOnLoad, setAnsweringOnLoad] = createSignal(false);
+  const [callConversationId, setCallConversationId] = createSignal<string>();
   let releaseReloadHold: (() => void) | undefined;
 
   createScreenWakeLock(
@@ -219,6 +221,7 @@ export function CallHandshakeProvider(props: ParentProps) {
     onStateChange: setHandshakeState,
     onInviteOutcome: setInviteOutcome,
     onReconnectStatus: setReconnectStatus,
+    onCallConversationChange: setCallConversationId,
   });
 
   onCleanup(
@@ -244,6 +247,7 @@ export function CallHandshakeProvider(props: ParentProps) {
     hangUp: () => controller.hangUp('user'),
     answeringOnLoad,
     media,
+    callConversationId,
     inviteOutcome,
     reconnectStatus,
     incomingCall,

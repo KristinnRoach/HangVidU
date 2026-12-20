@@ -23,18 +23,15 @@ vi.mock('@features/notifications', () => ({
 
 vi.mock('@features/call', () => ({
   StartCallButton: () => document.createElement('button'),
+  useCallHandshake: () => ({
+    callConversationId: () => undefined,
+  }),
 }));
 
 vi.mock('@shared/i18n', () => ({
   useI18n: () => ({
     t: (key: string) => (key === 'auth.guest_user' ? 'Guest' : key),
     locale: () => 'en',
-  }),
-}));
-
-vi.mock('@shared/p2p-context.js', () => ({
-  useP2PContext: () => ({
-    room: () => null,
   }),
 }));
 

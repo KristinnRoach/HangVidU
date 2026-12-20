@@ -4,9 +4,8 @@ import { User, PhoneCall, Mail, ChevronLeft } from 'lucide-solid';
 import { AuthControls, useAuth } from '@auth';
 import { AddContactButton } from '@features/contacts';
 import { NotificationsToggle } from '@features/notifications';
-import { StartCallButton } from '@features/call';
+import { StartCallButton, useCallHandshake } from '@features/call';
 import { useI18n } from '@shared/i18n';
-import { useP2PContext } from '@shared/p2p-context.js';
 
 import AppLogo from '../components/AppLogo';
 import IdentityBadge from '../components/IdentityBadge';
@@ -35,13 +34,11 @@ interface TopBarProps {
 export default function TopBar(props: TopBarProps) {
   const { user } = useAuth();
   const { t } = useI18n();
-  const p2p = useP2PContext();
+  const { callConversationId } = useCallHandshake();
 
-  // Contact calls use a conversation ID as the room ID. Room-link calls
-  // use a fresh room ID with no conversation to look up.
   const callConversation = createMemo(() => {
-    const roomId = p2p.room()?.roomId;
-    return roomId ? (conversationListState().get(roomId) ?? null) : null;
+    const id = callConversationId();
+    return id ? (conversationListState().get(id) ?? null) : null;
   });
 
   const calleeId = createMemo(() => {
