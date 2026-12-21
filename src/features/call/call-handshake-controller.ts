@@ -1262,13 +1262,13 @@ export class CallHandshakeController {
       this.cancelOutgoing();
     }
     this.publishCompletedCall();
-    this.resetReconnectState();
     this.leaveRoom('hangUp');
   };
 
   // Stays sync for click and timer callbacks. Surface teardown failures: a
   // silently failed dispose is the "call won't end / black screen" bug class.
   private leaveRoom(source: string): void {
+    this.resetReconnectState();
     this.roomOwner = undefined;
     setCallRoomContext(undefined);
     void this.p2p.dispose().catch((err) => {
@@ -1425,7 +1425,6 @@ export class CallHandshakeController {
     this.unsubscribeIncomingCall = undefined;
     this.clearOutgoingCallTracking();
     this.clearInviteOutcomeResetTimeout();
-    this.resetReconnectState();
     this.stopPendingOutgoingLocalStream();
     this.publishCompletedCall();
     this.setHandshakeState(null);
