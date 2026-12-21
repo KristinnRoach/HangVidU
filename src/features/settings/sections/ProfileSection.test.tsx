@@ -210,7 +210,7 @@ describe('ProfileSection', () => {
 
     render(() => <ProfileSection />);
     const checkbox = screen.getByRole('checkbox', {
-      name: 'Allow others to find me by username or email',
+      name: 'Let other HangVidU users find me by searching for my username or email',
     }) as HTMLInputElement;
     expect(checkbox.checked).toBe(true);
 
