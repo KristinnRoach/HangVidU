@@ -530,7 +530,13 @@ export class CallHandshakeController {
       return;
     }
     this.setHandshakeState({ direction: 'incoming', call });
-    if (call.expiresAt != null) {
+    // `onStateChange` can synchronously auto-accept (e.g. Ringer Answer links);
+    // only arm the ringing expiry timer if this invite is still in `incoming`.
+    if (
+      call.expiresAt != null &&
+      this._handshakeState?.direction === 'incoming' &&
+      this._handshakeState.call.callInviteId === call.callInviteId
+    ) {
       this.incomingCallTimeoutId = setTimeout(
         () => {
           this.incomingCallTimeoutId = undefined;
@@ -1106,18 +1112,27 @@ export class CallHandshakeController {
     this.incomingAcceptanceAbortController = abortController;
     const acceptanceStartedAt = Date.now();
     this.setHandshakeState({ direction: 'accepting', call: state.call });
+    const { signal } = abortController;
+    // Scoped to this acceptance attempt so no re-entrant handshake state
+    // update can overwrite and orphan the abort timer.
+    let acceptanceTimeoutId: ReturnType<typeof setTimeout> | undefined;
+    const clearAcceptanceTimeout = () => {
+      if (acceptanceTimeoutId == null) return;
+      clearTimeout(acceptanceTimeoutId);
+      acceptanceTimeoutId = undefined;
+    };
     if (state.call.expiresAt != null) {
-      this.incomingCallTimeoutId = setTimeout(
+      acceptanceTimeoutId = setTimeout(
         () => {
-          this.incomingCallTimeoutId = undefined;
+          acceptanceTimeoutId = undefined;
           abortController.abort(
             new DOMException('Call invite expired', 'TimeoutError'),
           );
         },
         Math.max(0, state.call.expiresAt - Date.now()),
       );
+      signal.addEventListener('abort', clearAcceptanceTimeout, { once: true });
     }
-    const { signal } = abortController;
     let acceptSent = false;
     const audioOnly = state.call.audioOnly ?? false;
     const roomId = state.call.joinRoomId ?? state.call.roomId;
@@ -1198,6 +1213,8 @@ export class CallHandshakeController {
         this.hangUp('accept-error');
       })
       .finally(() => {
+        clearAcceptanceTimeout();
+        signal.removeEventListener('abort', clearAcceptanceTimeout);
         if (this.incomingAcceptanceAbortController === abortController) {
           this.incomingAcceptanceAbortController = undefined;
         }

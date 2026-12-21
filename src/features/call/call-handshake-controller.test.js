@@ -629,6 +629,53 @@ describe('CallHandshakeController', () => {
     expect(mocks.setTag).toHaveBeenLastCalledWith('call.room', 'room-2');
   });
 
+  it('does not abort an established call at invite expiry after synchronous auto-accept', async () => {
+    vi.useFakeTimers();
+    try {
+      let joinOptions;
+      const p2p = createP2PMock({
+        join: vi.fn(async (options) => {
+          joinOptions = options;
+          return { roomId: options.roomId, members: ['callee-id'] };
+        }),
+      });
+      let controller;
+      controller = createController(p2p, {
+        onStateChange: (state) => {
+          // Mirrors Solid's auto-accept effect for Ringer Answer links:
+          // runs synchronously inside handleIncomingCallInvite's setHandshakeState.
+          if (state?.direction === 'incoming') {
+            controller.acceptIncoming();
+          }
+        },
+      });
+
+      controller.init();
+      mocks.incomingCallback?.({
+        type: 'invite',
+        invite: {
+          callInviteId: CALL_INVITE_ID,
+          roomId: 'room-1',
+          callerId: 'caller-id',
+          callerName: 'Caller',
+          startedAt: Date.now(),
+          expiresAt: Date.now() + 45_000,
+        },
+      });
+      await vi.advanceTimersByTimeAsync(0);
+
+      expect(mocks.respondToIncomingCallInvite).toHaveBeenCalledTimes(1);
+      expect(joinOptions?.signal?.aborted).toBe(false);
+
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(joinOptions?.signal?.aborted).toBe(false);
+      expect(p2p.dispose).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps accepting when the responding callee receives its handled echo', async () => {
     const response = deferred();
     mocks.respondToIncomingCallInvite.mockReturnValue(response.promise);
