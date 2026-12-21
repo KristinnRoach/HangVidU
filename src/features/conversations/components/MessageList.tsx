@@ -216,7 +216,7 @@ export function MessageList() {
                       <FileAttachment
                         file={attachment()}
                         url={attachmentUrl(userMessage())}
-                        onImageLoad={followIfPinned}
+                        onContentGrow={followIfPinned}
                       />
                     )}
                   </Show>
@@ -330,7 +330,7 @@ function formatCallDuration(durationSeconds: number): string {
 export function FileAttachment(props: {
   file: MessageAttachment;
   url: string | null;
-  onImageLoad: () => void;
+  onContentGrow: () => void;
 }) {
   const state = getConversationState();
   const { t } = useI18n();
@@ -339,9 +339,13 @@ export function FileAttachment(props: {
     Boolean(props.url?.startsWith('blob:')) && isImageAttachment(props.file);
 
   const [previewOpen, setPreviewOpen] = createSignal(false);
+  let downloadLink!: HTMLAnchorElement;
   // Downloads are fetched in full before the browser shows anything, so
   // without this a slow device invites repeat taps and duplicate prompts.
-  const [downloading, setDownloading] = createSignal(false);
+  const [downloadState, setDownloadState] = createSignal<
+    'idle' | 'downloading' | 'failed'
+  >('idle');
+  const downloading = () => downloadState() === 'downloading';
 
   async function downloadAttachment() {
     if (props.url?.startsWith('blob:')) {
@@ -363,14 +367,16 @@ export function FileAttachment(props: {
     }
   }
 
-  function download() {
+  async function download() {
     if (downloading()) return;
-    setDownloading(true);
-    void downloadAttachment()
-      .catch((error) => {
-        console.warn('[conversation] failed to download attachment', error);
-      })
-      .finally(() => setDownloading(false));
+    setDownloadState('downloading');
+    try {
+      await downloadAttachment();
+      setDownloadState('idle');
+    } catch (error) {
+      console.warn('[conversation] failed to download attachment', error);
+      setDownloadState('failed');
+    }
   }
 
   return (
@@ -400,7 +406,7 @@ export function FileAttachment(props: {
           width={props.file.width}
           height={props.file.height}
           alt={props.file.fileName}
-          onLoad={() => props.onImageLoad()}
+          onLoad={() => props.onContentGrow()}
           role='button'
           tabIndex={0}
           aria-label={t('conversation.open_preview', {
@@ -427,6 +433,7 @@ export function FileAttachment(props: {
       </Show>
       <span class={styles.fileMessageMeta}>
         <a
+          ref={downloadLink}
           href={props.url ?? '#'}
           download={props.file.fileName}
           class={styles.fileMessageName}
@@ -434,7 +441,7 @@ export function FileAttachment(props: {
           aria-busy={downloading() || undefined}
           onClick={(event) => {
             event.preventDefault();
-            download();
+            void download();
           }}
         >
           {displayAttachmentFileName(props.file.fileName)}
@@ -457,6 +464,23 @@ export function FileAttachment(props: {
           ({formatFileSize(props.file.fileSize)})
         </span>
       </span>
+      <Show when={downloadState() === 'failed'}>
+        <span
+          ref={() => props.onContentGrow()}
+          class='flex flex-wrap items-center gap-2 text-sm'
+        >
+          <span role='alert'>{t('conversation.file_download_failed')}</span>
+          <Button
+            onClick={(event) => {
+              if (document.activeElement === event.currentTarget)
+                downloadLink.focus();
+              void download();
+            }}
+          >
+            {t('conversation.retry')}
+          </Button>
+        </span>
+      </Show>
     </span>
   );
 }
