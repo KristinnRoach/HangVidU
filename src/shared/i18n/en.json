@@ -183,6 +183,7 @@
   "conversation.file_empty": "Choose a non-empty file.",
   "conversation.file_too_large": "Choose a smaller file.",
   "conversation.file_send_failed": "File send failed.",
+  "conversation.file_download_failed": "Couldn't download this file.",
   "conversation.open_preview": "Open preview for {name}",
   "conversation.read": "Read",
   "conversation.sending": "Sending",

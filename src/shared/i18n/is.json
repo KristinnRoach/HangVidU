@@ -183,6 +183,7 @@
   "conversation.file_empty": "Veldu skrá sem er ekki tóm.",
   "conversation.file_too_large": "Veldu minni skrá.",
   "conversation.file_send_failed": "Ekki tókst að senda skrána.",
+  "conversation.file_download_failed": "Ekki tókst að sækja skrána.",
   "conversation.open_preview": "Opna forskoðun fyrir {name}",
   "conversation.read": "Lesið",
   "conversation.sending": "Sendi",
