@@ -356,10 +356,10 @@ export class CallHandshakeController {
 
   private _handshakeState: CallHandshakeState = null;
   private incomingAcceptanceAbortController: AbortController | undefined;
-  // The join that last set the Sentry room context (its abort signal, or a
-  // fresh token when unsignalled). Room ids repeat per conversation, so
-  // ownership can't be keyed by room id.
-  private roomContextOwner: object | undefined;
+  // The join that owns the active room and Sentry room context (its abort
+  // signal, or a fresh token when unsignalled). Room ids repeat per
+  // conversation, so ownership can't be keyed by room id.
+  private roomOwner: object | undefined;
   private incomingCallTimeoutId: ReturnType<typeof setTimeout> | undefined;
   private outgoingCallTimeoutId: ReturnType<typeof setTimeout> | undefined;
   private inviteOutcomeResetTimeoutId:
@@ -831,7 +831,7 @@ export class CallHandshakeController {
     }
     this.resetReconnectState();
     // Searchable on every event/log/metric until the call ends.
-    this.roomContextOwner = signal ?? {};
+    this.roomOwner = signal ?? {};
     setCallRoomContext(roomId);
     // Starts after media acquisition: the caller's media is acquired before
     // ringing, so this keeps both sides measuring connection setup only.
@@ -1003,11 +1003,6 @@ export class CallHandshakeController {
     return Promise.race([streamPromise, abortPromise]);
   }
 
-  private clearRoomContext(): void {
-    this.roomContextOwner = undefined;
-    setCallRoomContext(undefined);
-  }
-
   private stopMediaStream(stream: MediaStream | undefined): void {
     stream?.getTracks().forEach((track) => track.stop());
   }
@@ -1116,22 +1111,14 @@ export class CallHandshakeController {
     // Scoped to this acceptance attempt so no re-entrant handshake state
     // update can overwrite and orphan the abort timer.
     let acceptanceTimeoutId: ReturnType<typeof setTimeout> | undefined;
-    const clearAcceptanceTimeout = () => {
-      if (acceptanceTimeoutId == null) return;
-      clearTimeout(acceptanceTimeoutId);
-      acceptanceTimeoutId = undefined;
-    };
     if (state.call.expiresAt != null) {
       acceptanceTimeoutId = setTimeout(
-        () => {
-          acceptanceTimeoutId = undefined;
+        () =>
           abortController.abort(
             new DOMException('Call invite expired', 'TimeoutError'),
-          );
-        },
+          ),
         Math.max(0, state.call.expiresAt - Date.now()),
       );
-      signal.addEventListener('abort', clearAcceptanceTimeout, { once: true });
     }
     let acceptSent = false;
     const audioOnly = state.call.audioOnly ?? false;
@@ -1213,16 +1200,14 @@ export class CallHandshakeController {
         this.hangUp('accept-error');
       })
       .finally(() => {
-        clearAcceptanceTimeout();
-        signal.removeEventListener('abort', clearAcceptanceTimeout);
+        clearTimeout(acceptanceTimeoutId);
         if (this.incomingAcceptanceAbortController === abortController) {
           this.incomingAcceptanceAbortController = undefined;
         }
-        // An aborted acceptance never reaches hangUp, and its accept request
-        // can still settle either way. Clear the room context only if this
-        // join still owns it, so a newer call keeps its own.
-        if (signal.aborted && this.roomContextOwner === signal) {
-          this.clearRoomContext();
+        // An aborted acceptance never reaches hangUp, so leave its room here,
+        // unless a newer call has taken over.
+        if (signal.aborted && this.roomOwner === signal) {
+          this.leaveRoom('cancelled accept');
         }
         const current = this._handshakeState;
         if (
@@ -1278,14 +1263,18 @@ export class CallHandshakeController {
     }
     this.publishCompletedCall();
     this.resetReconnectState();
-    this.clearRoomContext();
-    // dispose() is async in @kidlib/p2p ≥0.4; hangUp stays sync (called from
-    // click + timer callbacks). Surface teardown failures — a silently failed
-    // dispose is the "call won't end / black screen" bug class we log for.
-    void this.p2p.dispose().catch((err) => {
-      console.warn('[call] p2p dispose failed on hangUp:', err);
-    });
+    this.leaveRoom('hangUp');
   };
+
+  // Stays sync for click and timer callbacks. Surface teardown failures: a
+  // silently failed dispose is the "call won't end / black screen" bug class.
+  private leaveRoom(source: string): void {
+    this.roomOwner = undefined;
+    setCallRoomContext(undefined);
+    void this.p2p.dispose().catch((err) => {
+      console.warn(`[call] p2p dispose failed on ${source}:`, err);
+    });
+  }
 
   private publishCompletedCall(): void {
     const call = this.activeOutgoingCall;
@@ -1439,12 +1428,9 @@ export class CallHandshakeController {
     this.resetReconnectState();
     this.stopPendingOutgoingLocalStream();
     this.publishCompletedCall();
-    this.clearRoomContext();
     this.setHandshakeState(null);
     this.onInviteOutcome(null);
-    void this.p2p.dispose().catch((err) => {
-      console.warn('[call] p2p dispose failed on cleanup:', err);
-    });
+    this.leaveRoom('cleanup');
     cleanupCallService();
     this.lastBoundUID = undefined;
   }

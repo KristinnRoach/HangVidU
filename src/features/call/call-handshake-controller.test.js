@@ -472,10 +472,11 @@ describe('CallHandshakeController', () => {
       // Move the clock past the deadline without running the timeout callback.
       vi.setSystemTime(Date.now() + 1_000);
       join.resolve({ roomId: 'room-1', members: ['callee-id'] });
-      await flushPromises();
+      await vi.advanceTimersByTimeAsync(0);
 
       expect(joinOptions.signal.aborted).toBe(true);
       expect(mocks.respondToIncomingCallInvite).not.toHaveBeenCalled();
+      expect(p2p.dispose).toHaveBeenCalledOnce();
       expect(warn).toHaveBeenCalledOnce();
       expect(warn).toHaveBeenCalledWith(
         {
@@ -543,9 +544,10 @@ describe('CallHandshakeController', () => {
       expect(mocks.setTag).toHaveBeenLastCalledWith('call.room', undefined),
     );
     expect(mocks.scope.removeAttribute).toHaveBeenCalledWith('call.room');
+    expect(p2p.dispose).toHaveBeenCalledOnce();
   });
 
-  it('clears room context when an accept request succeeds after cancellation', async () => {
+  it('leaves the room when an accept request succeeds after cancellation', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const respond = deferred();
     mocks.respondToIncomingCallInvite.mockReturnValueOnce(respond.promise);
@@ -576,15 +578,17 @@ describe('CallHandshakeController', () => {
       by: 'caller-id',
     });
     expect(mocks.scope.removeAttribute).not.toHaveBeenCalled();
+    expect(p2p.dispose).not.toHaveBeenCalled();
 
     respond.resolve();
     await vi.waitFor(() =>
       expect(mocks.scope.removeAttribute).toHaveBeenCalledWith('call.room'),
     );
     expect(mocks.setTag).toHaveBeenLastCalledWith('call.room', undefined);
+    expect(p2p.dispose).toHaveBeenCalledOnce();
   });
 
-  it('keeps a newer call room context when a cancelled acceptance settles', async () => {
+  it('keeps a newer call when a cancelled acceptance settles', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const respondA = deferred();
     mocks.respondToIncomingCallInvite.mockReturnValueOnce(respondA.promise);
@@ -627,6 +631,7 @@ describe('CallHandshakeController', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(mocks.scope.removeAttribute).not.toHaveBeenCalled();
     expect(mocks.setTag).toHaveBeenLastCalledWith('call.room', 'room-2');
+    expect(p2p.dispose).not.toHaveBeenCalled();
   });
 
   it('does not abort an established call at invite expiry after synchronous auto-accept', async () => {
