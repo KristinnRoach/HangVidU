@@ -472,10 +472,11 @@ describe('CallHandshakeController', () => {
       // Move the clock past the deadline without running the timeout callback.
       vi.setSystemTime(Date.now() + 1_000);
       join.resolve({ roomId: 'room-1', members: ['callee-id'] });
-      await flushPromises();
+      await vi.advanceTimersByTimeAsync(0);
 
       expect(joinOptions.signal.aborted).toBe(true);
       expect(mocks.respondToIncomingCallInvite).not.toHaveBeenCalled();
+      expect(p2p.dispose).toHaveBeenCalledOnce();
       expect(warn).toHaveBeenCalledOnce();
       expect(warn).toHaveBeenCalledWith(
         {
@@ -543,9 +544,10 @@ describe('CallHandshakeController', () => {
       expect(mocks.setTag).toHaveBeenLastCalledWith('call.room', undefined),
     );
     expect(mocks.scope.removeAttribute).toHaveBeenCalledWith('call.room');
+    expect(p2p.dispose).toHaveBeenCalledOnce();
   });
 
-  it('clears room context when an accept request succeeds after cancellation', async () => {
+  it('leaves the room when an accept request succeeds after cancellation', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const respond = deferred();
     mocks.respondToIncomingCallInvite.mockReturnValueOnce(respond.promise);
@@ -576,15 +578,62 @@ describe('CallHandshakeController', () => {
       by: 'caller-id',
     });
     expect(mocks.scope.removeAttribute).not.toHaveBeenCalled();
+    expect(p2p.dispose).not.toHaveBeenCalled();
 
     respond.resolve();
     await vi.waitFor(() =>
       expect(mocks.scope.removeAttribute).toHaveBeenCalledWith('call.room'),
     );
     expect(mocks.setTag).toHaveBeenLastCalledWith('call.room', undefined);
+    expect(p2p.dispose).toHaveBeenCalledOnce();
   });
 
-  it('keeps a newer call room context when a cancelled acceptance settles', async () => {
+  it('clears reconnect timers when a cancelled acceptance leaves the room', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      const respond = deferred();
+      mocks.respondToIncomingCallInvite.mockReturnValueOnce(respond.promise);
+      const p2p = createP2PMock({
+        join: vi.fn(async () => ({ roomId: 'room-1', members: ['callee-id'] })),
+      });
+      const onReconnectStatus = vi.fn();
+      const controller = createController(p2p, { onReconnectStatus });
+
+      controller.init();
+      mocks.incomingCallback?.({
+        type: 'invite',
+        invite: {
+          callInviteId: CALL_INVITE_ID,
+          roomId: 'room-1',
+          callerId: 'caller-id',
+          callerName: 'Caller',
+          expiresAt: Date.now() + 60_000,
+        },
+      });
+      controller.acceptIncoming();
+      await vi.advanceTimersByTimeAsync(0);
+      p2p.join.mock.calls[0][0].onAlone({ reason: 'dropped' });
+      expect(onReconnectStatus).toHaveBeenLastCalledWith('reconnecting');
+
+      mocks.incomingCallback?.({
+        type: 'cancel',
+        callInviteId: CALL_INVITE_ID,
+        roomId: 'room-1',
+        by: 'caller-id',
+      });
+      respond.resolve();
+      await vi.advanceTimersByTimeAsync(60_000);
+
+      expect(onReconnectStatus).toHaveBeenLastCalledWith('connected');
+      expect(onReconnectStatus).not.toHaveBeenCalledWith('failed');
+      expect(p2p.dispose).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a newer call when a cancelled acceptance settles', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     const respondA = deferred();
     mocks.respondToIncomingCallInvite.mockReturnValueOnce(respondA.promise);
@@ -627,6 +676,7 @@ describe('CallHandshakeController', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(mocks.scope.removeAttribute).not.toHaveBeenCalled();
     expect(mocks.setTag).toHaveBeenLastCalledWith('call.room', 'room-2');
+    expect(p2p.dispose).not.toHaveBeenCalled();
   });
 
   it('does not abort an established call at invite expiry after synchronous auto-accept', async () => {
