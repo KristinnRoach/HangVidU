@@ -20,7 +20,7 @@ vi.mock('../stores/contacts-store.js', () => ({
   }),
   getContactById: (contactId) => mocks.byId[contactId] ?? null,
   getContactLabel: (contact) =>
-    contact.nickname || contact.displayName || contact.username || null,
+    contact.displayName || contact.nickname || contact.username || null,
 }));
 
 // Partial mock: keep the real conversationLabel/conversationPeers derivations.

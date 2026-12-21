@@ -91,9 +91,13 @@ export function getContactByConversationId(
   return null;
 }
 
-/** Display label precedence for a contact; null when no name is known. */
+/**
+ * Display label precedence for a contact; null when no name is known.
+ * The contact's own display name wins: saved nicknames are leftovers from older
+ * versions that nobody can edit, so they would hide later name changes.
+ */
 export function getContactLabel(contact: Contact): string | null {
-  return contact.nickname || contact.displayName || contact.username || null;
+  return contact.displayName || contact.nickname || contact.username || null;
 }
 
 export function getContactsIsHydrated(): boolean {
