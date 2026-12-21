@@ -27,8 +27,8 @@ export function onTapGesture(
 
   const shouldIgnore = (e) => {
     if (ignoreTarget && ignoreTarget(e.target)) return true;
-    const tag = e.target.tagName;
-    return tag === 'A' || tag === 'BUTTON';
+    const control = e.target.closest?.('a, button');
+    return Boolean(control && element.contains(control));
   };
 
   // --- Tap (single / double) ---
