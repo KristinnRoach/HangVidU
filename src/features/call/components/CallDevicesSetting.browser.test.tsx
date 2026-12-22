@@ -6,6 +6,14 @@ import { setLocale } from '@shared/i18n';
 import { getPreferredDevice, setPreferredDevice } from '../preferred-devices';
 import { CallDevicesSetting } from './CallDevicesSetting';
 
+const applyPreferredDevice = vi.fn(async () => {});
+let inCall: boolean;
+vi.mock('../call-handshake.js', () => ({
+  useCallHandshake: () => ({
+    media: () => (inCall ? { applyPreferredDevice } : undefined),
+  }),
+}));
+
 const device = (kind: MediaDeviceKind, deviceId = '', label = '') =>
   ({ kind, deviceId, label, groupId: '' }) as MediaDeviceInfo;
 
@@ -27,6 +35,8 @@ const labels = (name: string) =>
 beforeEach(() => {
   setLocale('en');
   localStorage.clear();
+  inCall = false;
+  applyPreferredDevice.mockReset();
   devices = named;
   vi.spyOn(navigator.mediaDevices, 'enumerateDevices').mockImplementation(
     async () => devices,
@@ -61,12 +71,15 @@ it('saves a chosen camera and returns to the system default', async () => {
   expect(select('Camera').value).toBe('');
 });
 
-it('keeps a disconnected device selected when the list changes', async () => {
+it('marks a disconnected device but keeps it selected when the list changes', async () => {
   setPreferredDevice('videoinput', { deviceId: 'cam-2', label: 'USB camera' });
   devices = named.filter(({ deviceId }) => deviceId !== 'cam-2');
   render(() => <CallDevicesSetting />);
-  await vi.waitFor(() => expect(labels('Camera')).toHaveLength(3));
+  await vi.waitFor(() =>
+    expect(labels('Camera')).toContain('USB camera (not connected)'),
+  );
   expect(select('Camera').value).toBe('cam-2');
+  screen.getByText('Not connected, so another device is used instead.');
 
   devices = named;
   navigator.mediaDevices.dispatchEvent(new Event('devicechange'));
@@ -79,6 +92,31 @@ it('keeps a disconnected device selected when the list changes', async () => {
     ]),
   );
   expect(select('Camera').value).toBe('cam-2');
+  expect(screen.queryByText(/not connected/i)).toBeNull();
+});
+
+it('does not call a device disconnected while the browser hides devices', async () => {
+  setPreferredDevice('videoinput', { deviceId: 'cam-2', label: 'USB camera' });
+  devices = [device('videoinput'), device('audioinput')];
+  render(() => <CallDevicesSetting />);
+  await screen.findByRole('button', { name: 'Show devices' });
+
+  expect(labels('Camera')).toEqual(['System default', 'USB camera']);
+});
+
+it('switches the current call and reports when that fails', async () => {
+  inCall = true;
+  applyPreferredDevice.mockRejectedValueOnce(new Error('in use'));
+  render(() => <CallDevicesSetting />);
+  await vi.waitFor(() => expect(labels('Camera')).toHaveLength(3));
+
+  fireEvent.change(select('Camera'), { target: { value: 'cam-2' } });
+  expect(applyPreferredDevice).toHaveBeenLastCalledWith('videoinput');
+  await screen.findByRole('alert');
+
+  fireEvent.change(select('Microphone'), { target: { value: 'mic-1' } });
+  expect(applyPreferredDevice).toHaveBeenLastCalledWith('audioinput');
+  expect(screen.queryByRole('alert')).toBeNull();
 });
 
 it('asks only for hidden kinds, then lists them and stops capturing', async () => {

@@ -33,6 +33,10 @@ export function MemberStreams(props: MemberStreamsProps) {
     p2p.memberPresence().find((member) => member.memberId === memberId)?.data
       ?.screenShare === true;
 
+  const memberVideoPaused = (memberId: string) =>
+    p2p.memberPresence().find((member) => member.memberId === memberId)?.data
+      ?.videoPaused === true;
+
   return (
     <div class={styles.roomMembers} classList={{ [styles.group!]: isGroup() }}>
       <Show when={p2p.localStream()}>
@@ -68,6 +72,7 @@ export function MemberStreams(props: MemberStreamsProps) {
           <ParticipantMedia
             stream={stream.stream}
             videoEnabled={memberCameraOn(stream.memberId)}
+            videoPaused={memberVideoPaused(stream.memberId)}
             audioEnabled={memberMicOn(stream.memberId)}
             screenShare={memberScreenShare(stream.memberId)}
             remoteAudioMuted={props.remoteAudioMuted}

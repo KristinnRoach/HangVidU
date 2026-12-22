@@ -306,6 +306,42 @@ describe('ParticipantMedia', () => {
     );
   });
 
+  it('says when the other person’s video is paused without detaching it', () => {
+    const stream = new FakeStream([
+      new FakeTrack('audio'),
+      new FakeTrack('video'),
+    ]);
+    const [paused, setPaused] = createSignal(true);
+    const { container } = render(() => (
+      <ParticipantMedia stream={stream} videoEnabled videoPaused={paused()} />
+    ));
+    const video = container.querySelector('video');
+
+    expect(container.textContent).toContain('Video paused');
+    expect(video.srcObject).toBe(stream);
+
+    setPaused(false);
+    expect(container.textContent).not.toContain('Video paused');
+    expect(video.srcObject).toBe(stream);
+  });
+
+  it('shows a spinner instead of connection text when your own camera pauses', () => {
+    const track = new FakeTrack('video');
+    const { container } = render(() => (
+      <ParticipantMedia
+        stream={new FakeStream([track])}
+        variant='self-preview'
+        videoEnabled
+      />
+    ));
+
+    track.muted = true;
+    track.dispatchEvent(new Event('mute'));
+
+    expect(container.textContent).not.toContain('Connection interrupted');
+    expect(container.querySelector('[role="status"]')).not.toBeNull();
+  });
+
   it('keeps an interrupted video sticky across camera presence toggles', async () => {
     const track = new FakeTrack('video');
     const stream = new FakeStream([track]);

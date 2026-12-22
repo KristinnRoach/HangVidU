@@ -450,6 +450,137 @@ describe('call media', () => {
     });
   });
 
+  describe('applying a device chosen in Settings', () => {
+    let dispose!: () => void;
+    afterEach(() => dispose?.());
+
+    function setup() {
+      const microphone = createTrack('audio');
+      const camera = createTrack('video');
+      const tracks: MediaStreamTrack[] = [microphone, camera];
+      const localStream = createStream(tracks);
+      const room = {
+        localStream,
+        setPresenceData: vi.fn(async () => {}),
+        setLocalTrack: vi.fn(
+          async (slot: string, track: MediaStreamTrack | null) => {
+            const index = slot === MICROPHONE_SLOT_ID ? 0 : 1;
+            if (track) tracks.splice(index, 1, track);
+            else tracks.splice(index, 1);
+          },
+        ),
+      };
+      let media!: CallMedia;
+      createRoot((cleanup) => {
+        dispose = cleanup;
+        media = createTestCallMedia({
+          localStream: () => localStream,
+          room: () => room,
+          remoteMemberStreams: () => [],
+        });
+      });
+      return { media, microphone, camera, room };
+    }
+
+    it('replaces the live microphone and leaves the camera alone', async () => {
+      const { media, microphone, camera, room } = setup();
+      const replacement = createTrack('audio');
+      getUserMedia.mockResolvedValueOnce(createStream([replacement]));
+
+      await media.applyPreferredDevice('audioinput');
+
+      expect(room.setLocalTrack).toHaveBeenCalledExactlyOnceWith(
+        MICROPHONE_SLOT_ID,
+        replacement,
+      );
+      expect(microphone.stop).toHaveBeenCalledOnce();
+      expect(camera.stop).not.toHaveBeenCalled();
+      expect(media.micOn()).toBe(true);
+    });
+
+    it('keeps a muted microphone muted and switches on unmute', async () => {
+      const { media, room } = setup();
+      await media.setMicEnabled(false);
+      await media.applyPreferredDevice('audioinput');
+      expect(getUserMedia).not.toHaveBeenCalled();
+
+      const replacement = createTrack('audio');
+      getUserMedia.mockResolvedValueOnce(createStream([replacement]));
+      await media.setMicEnabled(true);
+      expect(room.setLocalTrack).toHaveBeenCalledExactlyOnceWith(
+        MICROPHONE_SLOT_ID,
+        replacement,
+      );
+    });
+
+    it('keeps the current microphone when the chosen one fails', async () => {
+      const { media, microphone } = setup();
+      getUserMedia.mockRejectedValueOnce(
+        new DOMException('in use', 'NotReadableError'),
+      );
+
+      await expect(media.applyPreferredDevice('audioinput')).rejects.toThrow(
+        'in use',
+      );
+      expect(microphone.stop).not.toHaveBeenCalled();
+      expect(media.micOn()).toBe(true);
+    });
+
+    it('ends on the latest camera after quick changes', async () => {
+      const { media, camera, room } = setup();
+      const first = createTrack('video');
+      const second = createTrack('video');
+      getUserMedia
+        .mockResolvedValueOnce(createStream([first]))
+        .mockResolvedValueOnce(createStream([second]));
+
+      await Promise.all([
+        media.applyPreferredDevice('videoinput'),
+        media.applyPreferredDevice('videoinput'),
+      ]);
+
+      expect(room.setLocalTrack).toHaveBeenLastCalledWith(
+        PRIMARY_VIDEO_SLOT_ID,
+        second,
+      );
+      expect(camera.stop).toHaveBeenCalledOnce();
+      expect(first.stop).toHaveBeenCalledOnce();
+      expect(second.stop).not.toHaveBeenCalled();
+      expect(media.cameraPending()).toBe(false);
+    });
+
+    it('does not turn on a camera that is off', async () => {
+      const { media } = setup();
+      await media.setCameraEnabled(false);
+      await media.applyPreferredDevice('videoinput');
+      expect(getUserMedia).not.toHaveBeenCalled();
+      expect(media.cameraOn()).toBe(false);
+    });
+
+    it('tells the other person while the system pauses the camera', async () => {
+      const { camera, room } = setup();
+      camera.muted = true;
+      camera.dispatch('mute');
+      await vi.waitFor(() =>
+        expect(room.setPresenceData).toHaveBeenLastCalledWith({
+          micOn: true,
+          cameraOn: true,
+          videoPaused: true,
+        }),
+      );
+
+      camera.muted = false;
+      camera.dispatch('unmute');
+      await vi.waitFor(() =>
+        expect(room.setPresenceData).toHaveBeenLastCalledWith({
+          micOn: true,
+          cameraOn: true,
+          videoPaused: false,
+        }),
+      );
+    });
+  });
+
   it('does not offer camera switching for duplicate entries from one camera', async () => {
     navigator.mediaDevices.enumerateDevices = vi.fn(async () => [
       createVideoDevice('default', 'camera-1'),
