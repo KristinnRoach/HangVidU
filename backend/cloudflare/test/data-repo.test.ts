@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vite-plus/test';
 import {
   directDmKey,
   getConversation,
+  getMembers,
   getReactionSummaries,
   insertCallSystemMessage,
   insertMessage,
@@ -12,6 +13,7 @@ import {
   markConversationRead,
   resolveOrCreateDirect,
   setMyReaction,
+  setShareReadReceipts,
   upsertUser,
 } from '../src/data/repo';
 
@@ -336,6 +338,22 @@ describe('listConversations', () => {
     const [bView] = await listConversations(db, 'user-b');
     expect(aView.last_read_at).toBe(5000); // per-member: only the reader advances
     expect(bView.last_read_at).toBe(0);
+  });
+
+  it('masks member read markers while sharing is off, but not the own conversation marker', async () => {
+    const convoId = await resolveOrCreateDirect(db, 'user-a', 'user-b', 1000);
+    await markConversationRead(db, convoId, 'user-a', 5000);
+    await markConversationRead(db, convoId, 'user-b', 6000);
+    const memberMarkers = async () =>
+      Object.fromEntries(
+        (await getMembers(db, convoId)).map((m) => [m.user_id, m.last_read_at]),
+      );
+    expect(await memberMarkers()).toEqual({ 'user-a': 5000, 'user-b': 6000 });
+
+    await setShareReadReceipts(db, 'user-a', false);
+    expect(await memberMarkers()).toEqual({ 'user-a': 0, 'user-b': 6000 });
+    const [aView] = await listConversations(db, 'user-a');
+    expect(aView.last_read_at).toBe(5000);
   });
 });
 
