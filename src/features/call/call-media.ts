@@ -15,6 +15,7 @@ import {
   getAudioConstraints,
   getVideoConstraints,
 } from './media-constraints.js';
+import { openPreferredUserMedia } from './preferred-devices';
 import { trackSendQuality } from './send-quality';
 
 export const MICROPHONE_SLOT_ID = 'microphone';
@@ -48,10 +49,10 @@ export function captureCallLocalStream(
     audio = getAudioConstraints();
     // Start synchronously so iOS keeps the request within the tap's transient
     // user activation.
-    initial = navigator.mediaDevices.getUserMedia({
-      video: audioOnly ? false : getVideoConstraints(),
-      audio,
-    });
+    initial = openPreferredUserMedia(
+      { video: audioOnly ? false : getVideoConstraints(), audio },
+      signal,
+    );
   } catch (err) {
     return Promise.reject(err);
   }
@@ -59,7 +60,7 @@ export function captureCallLocalStream(
   return initial.catch((err: unknown) => {
     const name = getMediaErrorName(err);
     if (!signal?.aborted && name && CAMERA_FALLBACK_ERRORS.has(name)) {
-      return navigator.mediaDevices.getUserMedia({ video: false, audio });
+      return openPreferredUserMedia({ video: false, audio }, signal);
     }
     throw err;
   });
@@ -627,7 +628,7 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
           .find((track) => track.readyState === 'live')
       : undefined;
     if (!track) {
-      const stream = await navigator.mediaDevices.getUserMedia({
+      const stream = await openPreferredUserMedia({
         audio: getAudioConstraints(),
       });
       track = stream.getAudioTracks()[0];
@@ -745,7 +746,7 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
         return;
       }
 
-      const cameraStream = await navigator.mediaDevices.getUserMedia({
+      const cameraStream = await openPreferredUserMedia({
         video: getVideoConstraints(),
       });
       const cameraTrack = cameraStream.getVideoTracks()[0];

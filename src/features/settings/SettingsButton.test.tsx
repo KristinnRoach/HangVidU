@@ -40,6 +40,7 @@ vi.mock('@stores/user-profile-store', () => ({
   setShareReadReceipts: vi.fn(),
 }));
 
+vi.mock('./sections/CallsSection', () => ({ CallsSection: () => null }));
 vi.mock('./sections/NotificationsSection', () => ({
   NotificationsSection: () => null,
 }));
