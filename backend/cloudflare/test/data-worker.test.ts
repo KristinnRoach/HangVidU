@@ -170,11 +170,11 @@ async function connectConversation(conversationId: string, token: string) {
 }
 
 async function nextOrNoMessage(
-  mailbox: Awaited<ReturnType<typeof connectMailbox>>,
+  socket: { next: () => Promise<unknown> },
   timeoutMs = 100,
 ): Promise<unknown | typeof NO_MESSAGE> {
   return Promise.race([
-    mailbox.next(),
+    socket.next(),
     new Promise<typeof NO_MESSAGE>((resolve) => {
       setTimeout(() => resolve(NO_MESSAGE), timeoutMs);
     }),
@@ -678,6 +678,38 @@ describe('PUT /conversations/:id/read round-trip', () => {
     expect(
       bBody.conversations.find((c) => c.id === convoId)?.last_read_at,
     ).toBe(0);
+  });
+
+  it('broadcasts reads only while the reader shares read receipts', async () => {
+    const convoId = await resolveOrCreateDirect(
+      env.DB,
+      'user-a',
+      'user-b',
+      1000,
+    );
+    const aToken = await signToken(validClaims('user-a'));
+    const bToken = await signToken(validClaims('user-b'));
+    const bChannel = await connectConversation(convoId, bToken);
+    const share = (shareReadReceipts: boolean) =>
+      jsonPut('/users/me/share-read-receipts', aToken, { shareReadReceipts });
+    const read = async () => {
+      const res = await jsonPut(`/conversations/${convoId}/read`, aToken, {});
+      expect(res.status).toBe(200);
+      return ((await res.json()) as { lastReadAt: number }).lastReadAt;
+    };
+
+    try {
+      const event = bChannel.next();
+      await share(false);
+      expect(await read()).toBeGreaterThan(0);
+      expect(await nextOrNoMessage({ next: () => event })).toBe(NO_MESSAGE);
+
+      await share(true);
+      const lastReadAt = await read();
+      expect(await event).toEqual({ t: 'read', userId: 'user-a', lastReadAt });
+    } finally {
+      bChannel.close();
+    }
   });
 
   it('404s a non-member', async () => {

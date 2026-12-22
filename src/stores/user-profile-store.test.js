@@ -150,6 +150,7 @@ describe('user-profile-store', () => {
       username: 'crystal_quicksand',
       email: 'crystalquicksand@gmail.com',
       discoverable: false,
+      shareReadReceipts: true, // missing from the response: an older Worker
       usernameEditable: true,
     });
   });
@@ -383,6 +384,28 @@ describe('user-profile-store', () => {
       displayName: 'Kristinn R',
       discoverable: false,
     });
+  });
+
+  it('saves the read receipt setting and ignores a stale value from a later profile save', async () => {
+    const profile = { displayName: 'Kristinn', username: 'kristinn' };
+    mocks.workerRequest.mockResolvedValue({
+      profile: { ...profile, shareReadReceipts: true },
+    });
+    const { getLoggedInUserProfile, updateOwnProfile, setShareReadReceipts } =
+      await import('./user-profile-store.js');
+    await flushAsync();
+
+    await setShareReadReceipts(false);
+    expect(mocks.workerRequest).toHaveBeenLastCalledWith(
+      'PUT',
+      '/users/me/share-read-receipts',
+      { shareReadReceipts: false },
+    );
+    expect(getLoggedInUserProfile()?.shareReadReceipts).toBe(false);
+
+    // The mocked response still carries the value from before the toggle.
+    await updateOwnProfile({ displayName: 'Kristinn' });
+    expect(getLoggedInUserProfile()?.shareReadReceipts).toBe(false);
   });
 
   it('marks username read-only for password accounts and rejects username updates', async () => {

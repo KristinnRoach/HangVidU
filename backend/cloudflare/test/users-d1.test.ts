@@ -183,6 +183,32 @@ describe('profile + directory', () => {
     expect(gone.users).toHaveLength(0);
   });
 
+  it('saves the read receipt setting on the own profile only', async () => {
+    const alice = await signToken('alice');
+    const ownSetting = async () =>
+      (await (await req('GET', '/users/me/profile', alice)).json()).profile
+        .shareReadReceipts;
+    expect(await ownSetting()).toBe(true);
+
+    const invalid = await req('PUT', '/users/me/share-read-receipts', alice, {
+      shareReadReceipts: 'no',
+    });
+    expect(invalid.status).toBe(400);
+    expect(await ownSetting()).toBe(true);
+
+    const saved = await req('PUT', '/users/me/share-read-receipts', alice, {
+      shareReadReceipts: false,
+    });
+    expect(saved.status).toBe(200);
+    expect(await ownSetting()).toBe(false);
+
+    const bob = await signToken('bob');
+    const seenByBob = await (
+      await req('GET', '/users/alice/profile', bob)
+    ).json();
+    expect(seenByBob.profile).not.toHaveProperty('shareReadReceipts');
+  });
+
   it('looks up handles by partial, case-insensitive query', async () => {
     const alice = await signToken('alice');
     await req('PUT', '/users/me/profile', alice, {

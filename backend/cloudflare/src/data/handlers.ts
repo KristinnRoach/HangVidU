@@ -28,6 +28,7 @@ import {
   removeContact,
   resolveOrCreateDirect,
   setDiscoverable,
+  setShareReadReceipts,
   setMyReaction,
   updateProfile,
   upsertUser,
@@ -462,6 +463,19 @@ export async function handleDataRequest(
     return json({ ok: true }, 200, cors);
   }
 
+  // PUT /users/me/share-read-receipts  { shareReadReceipts: bool }
+  if (
+    request.method === 'PUT' &&
+    url.pathname === '/users/me/share-read-receipts'
+  ) {
+    const body = await readJson(request);
+    if (typeof body?.shareReadReceipts !== 'boolean') {
+      return json({ error: 'shareReadReceipts must be a boolean' }, 400, cors);
+    }
+    await setShareReadReceipts(env.DB, callerId, body.shareReadReceipts);
+    return json({ ok: true }, 200, cors);
+  }
+
   // GET /users/lookup?handle= | ?emailHash= — directory lookup. Handle search is
   // partial; email-hash search stays exact. Always returns an array.
   if (request.method === 'GET' && url.pathname === '/users/lookup') {
@@ -662,7 +676,12 @@ export async function handleDataRequest(
       lastReadAt,
     };
     try {
-      await env.CONVERSATION_CHANNEL.getByName(conversationId).broadcast(event);
+      const caller = await getProfile(env.DB, callerId);
+      if (caller?.share_read_receipts === 1) {
+        await env.CONVERSATION_CHANNEL.getByName(conversationId).broadcast(
+          event,
+        );
+      }
     } catch (err) {
       console.warn('[data] read broadcast failed', { conversationId, err });
     }
@@ -905,10 +924,11 @@ function toWireProfile(row: UserProfileRow) {
     photoURL: row.photo_url,
     username: row.username,
     discoverable: row.discoverable === 1,
+    shareReadReceipts: row.share_read_receipts === 1,
   };
 }
 
-/** Public profile read by known uid — display fields only, no discoverable. */
+/** Public profile read by known uid — display fields only, no settings. */
 function toPublicProfile(row: UserProfileRow) {
   return {
     displayName: row.display_name,

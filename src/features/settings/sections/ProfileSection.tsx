@@ -18,6 +18,7 @@ import {
   hasLoggedInUserProfileLoadFailed,
   retryLoggedInUserProfileLoad,
   setDiscoverable,
+  setShareReadReceipts,
   updateOwnProfile,
   type LoggedInUserProfile,
   type OwnProfilePatch,
@@ -30,6 +31,68 @@ type StatusMessage = {
   tone: 'status' | 'error';
   text: string;
 };
+
+/** A checkbox that saves on toggle and falls back to `checked` on failure. */
+function SettingCheckbox(props: {
+  label: string;
+  description: string;
+  savedText: string;
+  checked: boolean;
+  save: (next: boolean) => Promise<void>;
+}) {
+  const { t } = useI18n();
+  const [pending, setPending] = createSignal<boolean | null>(null);
+  const [status, setStatus] = createSignal<StatusMessage | null>(null);
+
+  let active = true;
+  onCleanup(() => {
+    active = false;
+  });
+
+  async function toggle(next: boolean) {
+    if (pending() !== null) return;
+    setStatus(null);
+    setPending(next);
+    try {
+      await props.save(next);
+      if (!active) return;
+      setStatus({ tone: 'status', text: props.savedText });
+    } catch (error) {
+      if (!active) return;
+      console.error('[ProfileSection] Failed to save setting:', error);
+      setStatus({ tone: 'error', text: t('settings.save_failed') });
+    } finally {
+      if (active) setPending(null);
+    }
+  }
+
+  return (
+    <div class='flex flex-col gap-1.5'>
+      <Checkbox
+        checked={pending() ?? props.checked}
+        disabled={pending() !== null}
+        description={props.description}
+        onChange={(checked) => void toggle(checked)}
+      >
+        <span>{props.label}</span>
+      </Checkbox>
+      <Show when={status()}>
+        {(status) => (
+          <p
+            role={status().tone === 'error' ? 'alert' : 'status'}
+            class={
+              status().tone === 'error'
+                ? 'm-0 text-sm text-danger'
+                : 'm-0 text-xs text-text-secondary'
+            }
+          >
+            {status().text}
+          </p>
+        )}
+      </Show>
+    </div>
+  );
+}
 
 function ProfileForm(props: { profile: Accessor<LoggedInUserProfile> }) {
   const { t } = useI18n();
@@ -44,12 +107,6 @@ function ProfileForm(props: { profile: Accessor<LoggedInUserProfile> }) {
     null,
   );
 
-  const [pendingDiscoverable, setPendingDiscoverable] = createSignal<
-    boolean | null
-  >(null);
-  const [discoverableStatus, setDiscoverableStatus] =
-    createSignal<StatusMessage | null>(null);
-
   let active = true;
   onCleanup(() => {
     active = false;
@@ -63,10 +120,6 @@ function ProfileForm(props: { profile: Accessor<LoggedInUserProfile> }) {
   const usernameChanged = () =>
     usernameEditable() && username().trim().toLowerCase() !== savedUsername();
   const isDirty = () => displayNameChanged() || usernameChanged();
-
-  const discoverableChecked = () =>
-    pendingDiscoverable() ?? props.profile().discoverable;
-  const savingDiscoverable = () => pendingDiscoverable() !== null;
 
   async function saveProfile(event: SubmitEvent) {
     event.preventDefault();
@@ -132,29 +185,6 @@ function ProfileForm(props: { profile: Accessor<LoggedInUserProfile> }) {
     }
   }
 
-  async function toggleDiscoverable(next: boolean) {
-    if (savingDiscoverable()) return;
-    setDiscoverableStatus(null);
-    setPendingDiscoverable(next);
-    try {
-      await setDiscoverable(next);
-      if (!active) return;
-      setDiscoverableStatus({
-        tone: 'status',
-        text: t('settings.discoverable_saved'),
-      });
-    } catch (error) {
-      if (!active) return;
-      console.error('[ProfileSection] Failed to update discoverable:', error);
-      setDiscoverableStatus({
-        tone: 'error',
-        text: t('settings.save_failed'),
-      });
-    } finally {
-      if (active) setPendingDiscoverable(null);
-    }
-  }
-
   return (
     <div class='flex flex-col gap-4'>
       <form class='flex flex-col gap-3' onSubmit={(e) => void saveProfile(e)}>
@@ -217,29 +247,20 @@ function ProfileForm(props: { profile: Accessor<LoggedInUserProfile> }) {
         </div>
       </form>
 
-      <div class='flex flex-col gap-1.5'>
-        <Checkbox
-          checked={discoverableChecked()}
-          disabled={savingDiscoverable()}
-          onChange={(checked) => void toggleDiscoverable(checked)}
-        >
-          <span>{t('settings.discoverable')}</span>
-        </Checkbox>
-        <Show when={discoverableStatus()}>
-          {(status) => (
-            <p
-              role={status().tone === 'error' ? 'alert' : 'status'}
-              class={
-                status().tone === 'error'
-                  ? 'm-0 text-sm text-danger'
-                  : 'm-0 text-xs text-text-secondary'
-              }
-            >
-              {status().text}
-            </p>
-          )}
-        </Show>
-      </div>
+      <SettingCheckbox
+        label={t('settings.discoverable')}
+        description={t('settings.discoverable_hint')}
+        savedText={t('settings.discoverable_saved')}
+        checked={props.profile().discoverable}
+        save={setDiscoverable}
+      />
+      <SettingCheckbox
+        label={t('settings.share_read_receipts')}
+        description={t('settings.share_read_receipts_hint')}
+        savedText={t('settings.share_read_receipts_saved')}
+        checked={props.profile().shareReadReceipts}
+        save={setShareReadReceipts}
+      />
     </div>
   );
 }
