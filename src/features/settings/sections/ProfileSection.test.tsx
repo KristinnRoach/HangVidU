@@ -212,7 +212,7 @@ describe('ProfileSection', () => {
 
     render(() => <ProfileSection />);
     const checkbox = screen.getByRole('checkbox', {
-      name: 'Let other HangVidU users find me by searching for my username or email',
+      name: 'Let others find me',
     }) as HTMLInputElement;
     expect(checkbox.checked).toBe(true);
 
@@ -247,6 +247,7 @@ describe('ProfileSection', () => {
     render(() => <ProfileSection />);
     const checkbox = screen.getByRole('checkbox', {
       name: 'Share read receipts',
+      description: "When off, I won't see others' read receipts either.",
     }) as HTMLInputElement;
     expect(checkbox.checked).toBe(true);
 

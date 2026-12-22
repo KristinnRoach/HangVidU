@@ -35,7 +35,7 @@ type StatusMessage = {
 /** A checkbox that saves on toggle and falls back to `checked` on failure. */
 function SettingCheckbox(props: {
   label: string;
-  hint?: string;
+  description: string;
   savedText: string;
   checked: boolean;
   save: (next: boolean) => Promise<void>;
@@ -71,9 +71,10 @@ function SettingCheckbox(props: {
       <Checkbox
         checked={pending() ?? props.checked}
         disabled={pending() !== null}
+        description={props.description}
         onChange={(checked) => void toggle(checked)}
       >
-        <span title={props.hint}>{props.label}</span>
+        <span>{props.label}</span>
       </Checkbox>
       <Show when={status()}>
         {(status) => (
@@ -248,13 +249,14 @@ function ProfileForm(props: { profile: Accessor<LoggedInUserProfile> }) {
 
       <SettingCheckbox
         label={t('settings.discoverable')}
+        description={t('settings.discoverable_hint')}
         savedText={t('settings.discoverable_saved')}
         checked={props.profile().discoverable}
         save={setDiscoverable}
       />
       <SettingCheckbox
         label={t('settings.share_read_receipts')}
-        hint={t('settings.share_read_receipts_hint')}
+        description={t('settings.share_read_receipts_hint')}
         savedText={t('settings.share_read_receipts_saved')}
         checked={props.profile().shareReadReceipts}
         save={setShareReadReceipts}
