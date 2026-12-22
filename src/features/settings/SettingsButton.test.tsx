@@ -37,6 +37,7 @@ vi.mock('@stores/user-profile-store', () => ({
   getLoggedInUserProfile: () => profile(),
   updateOwnProfile: vi.fn(),
   setDiscoverable: vi.fn(),
+  setShareReadReceipts: vi.fn(),
 }));
 
 vi.mock('./sections/NotificationsSection', () => ({
@@ -98,6 +99,7 @@ describe('SettingsButton', () => {
       username: 'alice_1',
       email: 'alice@example.com',
       discoverable: true,
+      shareReadReceipts: true,
       usernameEditable: true,
     });
 

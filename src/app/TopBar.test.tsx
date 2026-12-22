@@ -93,6 +93,7 @@ describe('TopBar', () => {
       username: 'alice',
       email: null,
       discoverable: true,
+      shareReadReceipts: true,
       usernameEditable: true,
     });
 

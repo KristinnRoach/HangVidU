@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library';
+import { createSignal } from 'solid-js';
 import {
   afterEach,
   beforeEach,
@@ -7,7 +8,7 @@ import {
   it,
   vi,
 } from 'vite-plus/test';
-import { FileAttachment } from './MessageList';
+import { FileAttachment, MessageList } from './MessageList';
 
 const mocks = vi.hoisted(() => ({
   createConversationFileObjectUrl: vi.fn(),
@@ -17,16 +18,39 @@ vi.mock('@stores/files-store', () => ({
   createConversationFileObjectUrl: mocks.createConversationFileObjectUrl,
 }));
 vi.mock('@stores/conversation/conversation-store', () => ({
-  getConversationState: () => ({ conversationId: 'c1' }),
+  getConversationState: () => ({
+    conversationId: 'c1',
+    myUserId: 'me',
+    messages: [
+      {
+        id: 'm1',
+        type: 'user',
+        senderId: 'me',
+        text: 'hi',
+        status: 'sent',
+        sentAt: 1000,
+        reactions: [],
+      },
+    ],
+  }),
   persistMyReaction: vi.fn(),
-  selectedConversation: () => null,
+  selectedConversation: () => ({
+    kind: 'direct',
+    members: [{ user_id: 'peer', display_name: 'Peer', last_read_at: 2000 }],
+  }),
+}));
+const [ownProfile, setOwnProfile] = createSignal<{
+  shareReadReceipts: boolean;
+} | null>(null);
+vi.mock('@stores/user-profile-store', () => ({
+  getLoggedInUserProfile: () => ownProfile(),
 }));
 vi.mock('@lib/utils/download-url.js', () => ({
   downloadUrl: vi.fn(async () => true),
 }));
 vi.mock('@shared/i18n', async (importOriginal) => ({
   ...(await importOriginal<object>()),
-  useI18n: () => ({ t: (key: string) => key }),
+  useI18n: () => ({ locale: () => 'en', t: (key: string) => key }),
 }));
 
 const file = {
@@ -36,6 +60,24 @@ const file = {
   mimeType: 'application/vnd.android.package-archive',
   storage: { provider: 'r2', bucket: 'files', key: 'k' },
 } as const;
+
+describe('MessageList read checkmark', () => {
+  afterEach(cleanup);
+
+  it("shows only while the user's own read receipts are known to be on", () => {
+    setOwnProfile(null);
+    render(() => <MessageList />);
+    const checkmark = () =>
+      screen.queryByRole('img', { name: 'conversation.read' });
+    expect(checkmark()).toBeNull();
+
+    setOwnProfile({ shareReadReceipts: true });
+    expect(checkmark()).not.toBeNull();
+
+    setOwnProfile({ shareReadReceipts: false });
+    expect(checkmark()).toBeNull();
+  });
+});
 
 describe('FileAttachment', () => {
   beforeEach(() => {

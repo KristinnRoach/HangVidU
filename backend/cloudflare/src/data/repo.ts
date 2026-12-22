@@ -18,7 +18,8 @@ export interface MemberRow {
   display_name: string | null;
   joined_at: number;
   // Read receipts (DM-only today): each member's own read marker, so a DM
-  // peer can compute "seen" against their own messages' sentAt.
+  // peer can compute "seen" against their own messages' sentAt. 0 = never read,
+  // or the member has read receipts off.
   last_read_at: number;
 }
 
@@ -147,6 +148,7 @@ export interface UserProfileRow {
   username: string | null;
   email_hash: string | null;
   discoverable: number; // 0 | 1 (SQLite has no bool)
+  share_read_receipts: number; // 0 | 1
   registered_at: number | null;
   created_at: number;
 }
@@ -211,6 +213,17 @@ export async function setDiscoverable(
   await db
     .prepare(`UPDATE users SET discoverable = ? WHERE id = ?`)
     .bind(discoverable ? 1 : 0, userId)
+    .run();
+}
+
+export async function setShareReadReceipts(
+  db: D1Database,
+  userId: string,
+  shareReadReceipts: boolean,
+): Promise<void> {
+  await db
+    .prepare(`UPDATE users SET share_read_receipts = ? WHERE id = ?`)
+    .bind(shareReadReceipts ? 1 : 0, userId)
     .run();
 }
 
@@ -1008,7 +1021,9 @@ export async function getMembers(
 ): Promise<MemberRow[]> {
   const { results } = await db
     .prepare(
-      `SELECT m.user_id, u.display_name, m.joined_at, m.last_read_at
+      `SELECT m.user_id, u.display_name, m.joined_at,
+              CASE WHEN u.share_read_receipts = 1
+                   THEN m.last_read_at ELSE 0 END AS last_read_at
        FROM conversation_members m
        JOIN users u ON u.id = m.user_id
        WHERE m.conversation_id = ?
@@ -1034,7 +1049,8 @@ export async function listConversations(
   // latest_* feed the conversation list's MRU sort + unread badge (last message
   // time + who sent it). last_read_at is the caller's own read marker (the JOIN
   // is on m.user_id = caller), so the client can compute unread server-side
-  // rather than from per-device localStorage. ponytail: per-conversation
+  // rather than from per-device localStorage. Unlike the markers in `members`,
+  // it ignores share_read_receipts. ponytail: per-conversation
   // correlated subqueries — fine at current scale; fold into a grouped join if
   // the list grows large.
   const { results } = await db

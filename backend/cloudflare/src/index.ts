@@ -21,6 +21,7 @@ const DATA_PATHS = [
   /^\/users\/me\/profile$/,
   /^\/users\/[^/]+\/profile$/,
   /^\/users\/me\/discoverable$/,
+  /^\/users\/me\/share-read-receipts$/,
   /^\/users\/lookup$/,
   /^\/users\/me\/contacts$/,
   /^\/users\/me\/contacts\/[^/]+$/,

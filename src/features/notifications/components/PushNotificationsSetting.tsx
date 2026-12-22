@@ -67,15 +67,13 @@ function PushToggle() {
       <Checkbox
         checked={pending() ?? enabled()}
         disabled={pending() !== null}
+        description={
+          hasNativeRinger() ? t('settings.notifications_ringer') : undefined
+        }
         onChange={(checked) => void toggle(checked)}
       >
         <span>{t('settings.notifications')}</span>
       </Checkbox>
-      <Show when={hasNativeRinger()}>
-        <p class='m-0 text-xs text-text-secondary'>
-          {t('settings.notifications_ringer')}
-        </p>
-      </Show>
       <Show when={problemMessage()}>
         <p role='alert' class='m-0 text-sm text-danger'>
           {problemMessage()}

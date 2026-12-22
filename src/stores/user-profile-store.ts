@@ -48,6 +48,7 @@ export type UserProfile = {
   photoURL?: string | null;
   username?: string | null;
   discoverable?: boolean;
+  shareReadReceipts?: boolean;
 };
 
 export type UserSearchResult = {
@@ -64,6 +65,7 @@ export type LoggedInUserProfile = {
   username: string | null;
   email: string | null;
   discoverable: boolean;
+  shareReadReceipts: boolean;
   usernameEditable: boolean;
 };
 
@@ -275,6 +277,8 @@ async function hydrateLoggedInUserProfile(
     username: profile?.username ?? handle ?? null,
     email: user.email,
     discoverable: profile?.discoverable ?? true,
+    // Missing on responses from a Worker that predates the setting.
+    shareReadReceipts: profile?.shareReadReceipts ?? true,
     // Password accounts authenticate with a synthetic email derived from their
     // signup username, so editing their D1 username would diverge from sign-in.
     usernameEditable: !seed.username,
@@ -384,26 +388,42 @@ export async function updateOwnProfile(
     photoURL: saved?.photoURL ?? base?.photoURL ?? null,
     username: saved?.username ?? body.username ?? base?.username ?? null,
     email: user.email,
-    // PUT /users/me/profile never changes discoverable; keep the latest cached
-    // value so a slower profile save can't undo a concurrent discovery toggle.
+    // PUT /users/me/profile never changes these settings; keep the latest cached
+    // values so a slower profile save can't undo a concurrent toggle.
     discoverable: base?.discoverable ?? saved?.discoverable ?? true,
+    shareReadReceipts:
+      base?.shareReadReceipts ?? saved?.shareReadReceipts ?? true,
     usernameEditable,
   };
   setLoggedInUserProfile(next);
   return next;
 }
 
-export async function setDiscoverable(discoverable: boolean): Promise<boolean> {
+async function saveProfileSetting(
+  path: string,
+  setting: { discoverable: boolean } | { shareReadReceipts: boolean },
+): Promise<void> {
   const user = getAuthState().user as AuthUser | null;
   if (!user?.uid) throw new Error('user required');
 
-  await getRequest()('PUT', '/users/me/discoverable', { discoverable });
+  await getRequest()('PUT', path, setting);
   if (isCurrentAuthUser(user)) {
     setLoggedInUserProfile((prev) =>
-      prev && prev.uid === user.uid ? { ...prev, discoverable } : prev,
+      prev && prev.uid === user.uid ? { ...prev, ...setting } : prev,
     );
   }
-  return discoverable;
+}
+
+export function setDiscoverable(discoverable: boolean): Promise<void> {
+  return saveProfileSetting('/users/me/discoverable', { discoverable });
+}
+
+export function setShareReadReceipts(
+  shareReadReceipts: boolean,
+): Promise<void> {
+  return saveProfileSetting('/users/me/share-read-receipts', {
+    shareReadReceipts,
+  });
 }
 
 async function claimUsername(user: UserLike, username: string) {
