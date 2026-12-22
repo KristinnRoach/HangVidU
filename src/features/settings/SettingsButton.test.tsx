@@ -39,6 +39,10 @@ vi.mock('@stores/user-profile-store', () => ({
   setDiscoverable: vi.fn(),
 }));
 
+vi.mock('./sections/NotificationsSection', () => ({
+  NotificationsSection: () => null,
+}));
+
 import { SettingsButton } from './SettingsButton';
 
 describe('SettingsButton', () => {

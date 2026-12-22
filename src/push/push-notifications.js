@@ -8,6 +8,23 @@ import {
 import { callCloudFunction } from './cloud-functions.js';
 
 const PERMISSION_REQUEST_TIMEOUT_MS = 8000;
+const OPT_OUT_STORAGE_KEY = 'hangvidu:push-opt-out';
+
+function hasOptedOut() {
+  try {
+    return localStorage.getItem(OPT_OUT_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function clearOptOut() {
+  try {
+    localStorage.removeItem(OPT_OUT_STORAGE_KEY);
+  } catch {
+    // Storage unavailable: nothing to clear.
+  }
+}
 
 function resolveCallNotificationType(type) {
   if (!type) {
@@ -91,6 +108,8 @@ export class PushNotifications {
       console.warn('[Push Notifications] Notifications not supported');
       return { state: 'denied', reason: 'unsupported' };
     }
+
+    clearOptOut();
 
     const browser = this.detectBrowser();
     const before = Notification.permission;
@@ -182,6 +201,8 @@ export class PushNotifications {
       return { state: 'unsupported' };
     }
 
+    if (hasOptedOut()) return { state: 'opted-out' };
+
     this.permissionState = Notification.permission;
 
     if (this.permissionState === 'granted') {
@@ -199,6 +220,8 @@ export class PushNotifications {
   }
 
   async enable() {
+    if (hasOptedOut()) return false;
+
     if (this.permissionState !== 'granted') {
       console.warn(
         '[Push Notifications] Cannot enable: permission not granted',
@@ -228,43 +251,66 @@ export class PushNotifications {
     }
   }
 
+  /**
+   * Returns false when neither the browser nor the backend dropped the
+   * subscription, so notifications can still arrive.
+   */
   async disable() {
-    let success = true;
+    const registration = await this.getServiceWorkerRegistration();
+    const subscription =
+      this.subscription || (await registration.pushManager.getSubscription());
 
-    try {
-      const registration = await this.getServiceWorkerRegistration();
-      const subscription =
-        this.subscription || (await registration.pushManager.getSubscription());
+    if (subscription) {
+      // Either one succeeding stops delivery.
+      let stopped = false;
 
-      if (subscription) {
-        try {
-          await subscription.unsubscribe();
-        } catch (error) {
-          console.warn(
-            '[Push Notifications] Failed to unsubscribe from push manager:',
-            error,
-          );
-        }
-
-        try {
-          await this.unregisterSubscription(subscription);
-        } catch (error) {
-          console.warn(
-            '[Push Notifications] Failed to unregister subscription from backend:',
-            error,
-          );
-        }
+      try {
+        stopped = await subscription.unsubscribe();
+      } catch (error) {
+        console.warn(
+          '[Push Notifications] Failed to unsubscribe from push manager:',
+          error,
+        );
       }
-    } finally {
-      this.subscription = null;
-      this.isEnabled = false;
-      this.activeNotifications.clear();
-      this.notifyPermissionCallbacks('disabled');
-      if (import.meta.env.DEV) {
-        console.log('[Push Notifications] Notifications disabled');
+
+      try {
+        await this.unregisterSubscription(subscription);
+        stopped = true;
+      } catch (error) {
+        console.warn(
+          '[Push Notifications] Failed to unregister subscription from backend:',
+          error,
+        );
       }
+
+      if (!stopped) return false;
     }
-    return success;
+
+    this.subscription = null;
+    this.isEnabled = false;
+    this.activeNotifications.clear();
+    this.notifyPermissionCallbacks('disabled');
+    if (import.meta.env.DEV) {
+      console.log('[Push Notifications] Notifications disabled');
+    }
+    return true;
+  }
+
+  /**
+   * Turns notifications off on this device until requestPermission() is called.
+   * Unlike disable(), which logout uses, this also holds for later logins.
+   * Returns false when notifications could not be turned off.
+   */
+  async optOut() {
+    try {
+      // Saved first so a registration in progress can't turn them back on.
+      localStorage.setItem(OPT_OUT_STORAGE_KEY, '1');
+      if (await this.disable()) return true;
+    } catch (error) {
+      console.error('[Push Notifications] Failed to opt out:', error);
+    }
+    clearOptOut();
+    return false;
   }
 
   async registerCurrentClient() {
@@ -573,10 +619,13 @@ export class PushNotifications {
   }
 
   /**
-   * True only when browser permission is granted and a subscription is active.
+   * True only when browser permission is granted, a subscription is active, and
+   * the user hasn't turned notifications off on this device.
    */
   isNotificationEnabled() {
-    return this.isEnabled && this.permissionState === 'granted';
+    return (
+      this.isEnabled && this.permissionState === 'granted' && !hasOptedOut()
+    );
   }
 
   isNotificationSupported() {

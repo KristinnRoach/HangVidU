@@ -3,6 +3,7 @@ import { Show } from 'solid-js';
 import { useAuth } from '@auth';
 
 import { LanguageSection } from './sections/LanguageSection';
+import { NotificationsSection } from './sections/NotificationsSection';
 import { ProfileSection } from './sections/ProfileSection';
 
 /**
@@ -21,6 +22,9 @@ export function SettingsPanel() {
       <Show when={signedInUid()} keyed>
         <div class='py-4 first:pt-0 last:pb-0'>
           <ProfileSection />
+        </div>
+        <div class='py-4 first:pt-0 last:pb-0'>
+          <NotificationsSection />
         </div>
       </Show>
       <div class='py-4 first:pt-0 last:pb-0'>

@@ -8,6 +8,8 @@
   "settings.username": "Username",
   "settings.username_readonly_hint": "Can't be changed for accounts that sign in with a username and password.",
   "settings.discoverable": "Let other HangVidU users find me by searching for my username or email",
+  "settings.notifications": "Notify me about calls and messages on this device",
+  "settings.notifications_ringer": "Calls still ring in the HangVidU Ringer app.",
   "settings.profile_saved": "Profile saved.",
   "settings.discoverable_saved": "Discovery setting saved.",
   "settings.save_failed": "Couldn't save changes. Try again.",

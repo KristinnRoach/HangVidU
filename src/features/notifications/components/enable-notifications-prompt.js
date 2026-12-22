@@ -44,6 +44,25 @@ export function getBlockedMessage(browser, reason) {
 }
 
 /**
+ * Guidance for a requestPermission() result that didn't turn notifications on.
+ * Empty when the user simply dismissed the browser prompt.
+ * @param {{ state: string, reason?: string, browser?: string }} result
+ * @returns {string}
+ */
+export function getEnableFailureMessage({ state, reason, browser }) {
+  if (reason === 'enable-failed') {
+    return t(
+      browser === 'Brave'
+        ? 'notification.enable.failed_push_setup.brave'
+        : 'notification.enable.failed_push_setup',
+    );
+  }
+  if (reason === 'permission-timeout') return t('notification.enable.timeout');
+  if (state === 'denied') return getBlockedMessage(browser, reason);
+  return '';
+}
+
+/**
  * Show an in-app notification prompting user to enable push notifications.
  * The "Enable" button triggers the browser permission prompt (requires user gesture).
  * @returns {HTMLElement|null} The notification component, or null if already showing
@@ -111,25 +130,12 @@ export function showEnableNotificationsPrompt() {
             return;
           }
 
-          if (result.state === 'error') {
-            if (result.reason === 'enable-failed') {
-              // Permission granted but push setup failed (e.g. service worker, subscription)
-              console.error(
-                '[ENABLE NOTIFICATIONS] Push setup failed:',
-                result.error || result,
-              );
-              getGuidance = () =>
-                t(
-                  result.browser === 'Brave'
-                    ? 'notification.enable.failed_push_setup.brave'
-                    : 'notification.enable.failed_push_setup',
-                );
-              return;
-            }
-            if (result.reason === 'permission-timeout') {
-              getGuidance = () => t('notification.enable.timeout');
-              return;
-            }
+          if (result.reason === 'enable-failed') {
+            // Permission granted but push setup failed (e.g. service worker, subscription)
+            console.error(
+              '[ENABLE NOTIFICATIONS] Push setup failed:',
+              result.error || result,
+            );
           }
 
           if (result.reason === 'unsupported') {
@@ -138,10 +144,7 @@ export function showEnableNotificationsPrompt() {
             return;
           }
 
-          if (result.state === 'denied') {
-            getGuidance = () =>
-              getBlockedMessage(result.browser, result.reason);
-          }
+          getGuidance = () => getEnableFailureMessage(result);
         } catch (error) {
           console.error('[ENABLE NOTIFICATIONS] Failed:', error);
         } finally {

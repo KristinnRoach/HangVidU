@@ -116,6 +116,7 @@ describe('PushNotifications', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    localStorage.clear();
 
     if (originalNotification) {
       globalThis.Notification = originalNotification;
@@ -534,5 +535,49 @@ describe('PushNotifications', () => {
     expect(controller.isNotificationEnabled()).toBe(false);
     expect(controller.activeNotifications.size).toBe(0);
     expect(callback).toHaveBeenCalledWith('disabled');
+  });
+
+  it('stays off across later logins until the user turns it back on', async () => {
+    await controller.initialize();
+    await controller.enable();
+
+    await expect(controller.optOut()).resolves.toBe(true);
+    expect(controller.isNotificationEnabled()).toBe(false);
+
+    const nextLogin = new PushNotifications();
+    await nextLogin.initialize();
+    fetch.mockClear();
+    await expect(nextLogin.ensureEnabledIfGranted()).resolves.toEqual({
+      state: 'opted-out',
+    });
+    // Service worker subscription changes call enable() directly.
+    await expect(nextLogin.enable()).resolves.toBe(false);
+    expect(fetch).not.toHaveBeenCalled();
+
+    await expect(nextLogin.requestPermission()).resolves.toMatchObject({
+      state: 'granted',
+    });
+    expect(nextLogin.isNotificationEnabled()).toBe(true);
+  });
+
+  it('re-enables on the next login after a logout', async () => {
+    await controller.initialize();
+    await controller.enable();
+    await controller.disable();
+
+    await expect(controller.ensureEnabledIfGranted()).resolves.toEqual({
+      state: 'enabled',
+    });
+  });
+
+  it('stays on when opting out removes neither subscription', async () => {
+    await controller.initialize();
+    await controller.enable();
+    subscription.unsubscribe.mockRejectedValue(new Error('unsubscribe failed'));
+    fetch.mockRejectedValue(new Error('offline'));
+
+    await expect(controller.optOut()).resolves.toBe(false);
+
+    expect(controller.isNotificationEnabled()).toBe(true);
   });
 });
