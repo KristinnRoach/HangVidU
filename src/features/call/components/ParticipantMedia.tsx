@@ -27,6 +27,8 @@ type ParticipantMediaProps = {
   variant?: 'remote' | 'self-preview';
   mirrored?: boolean;
   videoEnabled?: boolean;
+  /** Their camera is on, but their system has paused it. */
+  videoPaused?: boolean;
   audioEnabled?: boolean;
   remoteAudioMuted?: boolean;
   screenShare?: boolean;
@@ -155,6 +157,7 @@ export function ParticipantMedia(props: ParticipantMediaProps) {
     audio: trackStatus(true, audioWasConnected, audioWasConnected),
   });
   const videoConnected = createMemo(() => status().video === 'connected');
+  const videoPaused = () => !!props.videoPaused && status().video !== 'off';
 
   const updateStatus = (stream: MediaStream) => {
     const videoConnected = isReceivingStreamData(stream, 'video');
@@ -359,7 +362,17 @@ export function ParticipantMedia(props: ParticipantMediaProps) {
         muted={shouldMutePlayback()}
       />
 
-      <Show when={status().video !== 'connected'}>
+      {/* Covers the video rather than detaching it, which also plays audio. */}
+      <Show when={videoPaused()}>
+        <p
+          class='absolute inset-0 m-0 flex items-center justify-center bg-black text-center text-xl text-white select-none'
+          role='status'
+        >
+          {t('call.video_paused')}
+        </p>
+      </Show>
+
+      <Show when={status().video !== 'connected' && !videoPaused()}>
         <Switch
           fallback={
             <div class={styles.spinner}>
@@ -397,8 +410,9 @@ export function ParticipantMedia(props: ParticipantMediaProps) {
 
           <Match
             when={
-              status().video === 'connecting' ||
-              status().video === 'interrupted'
+              variant() === 'remote' &&
+              (status().video === 'connecting' ||
+                status().video === 'interrupted')
             }
           >
             <p class={styles.videoStatus} role='status'>

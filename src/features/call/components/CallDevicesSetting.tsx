@@ -1,8 +1,9 @@
-import { For, Show, createSignal, onCleanup } from 'solid-js';
+import { For, Show, createSignal, createUniqueId, onCleanup } from 'solid-js';
 
 import Button from '@components/Button';
 import { useI18n } from '@shared/i18n';
 
+import { useCallHandshake } from '../call-handshake.js';
 import { getMediaErrorName } from '../call-media';
 import {
   getPreferredDevice,
@@ -14,22 +15,32 @@ function DeviceSelect(props: {
   label: string;
   kind: PreferredDeviceKind;
   devices: MediaDeviceInfo[];
+  /** False until the browser reveals which devices are connected. */
+  known: boolean;
+  onChoose: () => void;
 }) {
   const { t } = useI18n();
+  const id = createUniqueId();
   const [preferred, setPreferred] = createSignal(
     getPreferredDevice(props.kind),
   );
 
-  // Keep the saved device listed while it is disconnected or not yet visible.
-  const options = () => {
+  // The saved device, while it is disconnected or not yet visible.
+  const unlisted = () => {
     const saved = preferred();
+    return saved &&
+      !props.devices.some(({ deviceId }) => deviceId === saved.deviceId)
+      ? saved
+      : null;
+  };
+  const disconnected = () => props.known && !!unlisted();
+  const options = () => {
+    const saved = unlisted();
     const listed = props.devices.map(({ deviceId, label }) => ({
       deviceId,
       label,
     }));
-    return saved && !listed.some(({ deviceId }) => deviceId === saved.deviceId)
-      ? [saved, ...listed]
-      : listed;
+    return saved ? [saved, ...listed] : listed;
   };
 
   function choose(deviceId: string) {
@@ -37,12 +48,17 @@ function DeviceSelect(props: {
       options().find((option) => option.deviceId === deviceId) ?? null;
     setPreferredDevice(props.kind, device);
     setPreferred(device);
+    props.onChoose();
   }
 
   return (
-    <label class='flex min-w-0 flex-col gap-1 text-sm text-text-secondary'>
-      {props.label}
+    <div class='flex min-w-0 flex-col gap-1 text-text-secondary'>
+      <label class='text-sm' for={id}>
+        {props.label}
+      </label>
       <select
+        id={id}
+        aria-describedby={disconnected() ? `${id}-hint` : undefined}
         class='w-full min-w-0 rounded-md border border-border-primary bg-bg-primary px-2.5 py-1.5 text-sm text-text-primary focus-visible:border-primary focus-visible:outline-none'
         onChange={(event) => choose(event.currentTarget.value)}
       >
@@ -55,19 +71,28 @@ function DeviceSelect(props: {
               value={device.deviceId}
               selected={device.deviceId === preferred()?.deviceId}
             >
-              {device.label}
+              {disconnected() && device === unlisted()
+                ? t('settings.device_disconnected', { name: device.label })
+                : device.label}
             </option>
           )}
         </For>
       </select>
-    </label>
+      <Show when={disconnected()}>
+        <p id={`${id}-hint`} class='m-0 text-xs'>
+          {t('settings.device_fallback')}
+        </p>
+      </Show>
+    </div>
   );
 }
 
 /** Chooses the camera and microphone used for calls on this device. */
 export function CallDevicesSetting() {
   const { t } = useI18n();
+  const { media } = useCallHandshake();
   const [devices, setDevices] = createSignal<MediaDeviceInfo[]>([]);
+  const [loaded, setLoaded] = createSignal(false);
   const [requesting, setRequesting] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
 
@@ -89,6 +114,7 @@ export function CallDevicesSetting() {
   async function refresh() {
     try {
       setDevices(await navigator.mediaDevices.enumerateDevices());
+      setLoaded(true);
     } catch (error) {
       console.warn('[CallDevicesSetting] Failed to list devices:', error);
     }
@@ -114,6 +140,18 @@ export function CallDevicesSetting() {
     }
   }
 
+  async function apply(kind: PreferredDeviceKind) {
+    setError(null);
+    try {
+      await media()?.applyPreferredDevice(kind);
+      // An earlier choice can fail after this one was made.
+      setError(null);
+    } catch (error) {
+      console.error('[CallDevicesSetting] Failed to switch device:', error);
+      setError(error);
+    }
+  }
+
   const onDeviceChange = () => void refresh();
   void refresh();
   navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange);
@@ -130,17 +168,25 @@ export function CallDevicesSetting() {
         label={t('settings.camera')}
         kind='videoinput'
         devices={available('videoinput')}
+        known={loaded() && !isHidden('videoinput')}
+        onChoose={() => void apply('videoinput')}
       />
       <DeviceSelect
         label={t('settings.microphone')}
         kind='audioinput'
         devices={available('audioinput')}
+        known={loaded() && !isHidden('audioinput')}
+        onChoose={() => void apply('audioinput')}
       />
       <Show
         when={isHidden('audioinput') || isHidden('videoinput')}
         fallback={
           <p class='m-0 text-xs text-text-secondary'>
-            {t('settings.devices_next_call')}
+            {t(
+              media()
+                ? 'settings.devices_in_call'
+                : 'settings.devices_next_call',
+            )}
           </p>
         }
       >
