@@ -42,7 +42,6 @@ This keeps normal control flow simple while still making real failures visible.
 ```js
 {
   contactId: string,
-  nickname: string,
   displayName: string,
   username: string,
   conversationId: string | null,

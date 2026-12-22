@@ -65,10 +65,6 @@ export function normalizeContactRecord(input, { now = Date.now() } = {}) {
 
   const record = {
     contactId,
-    nickname: normalizeLabel(
-      input.nickname ?? input.contactNickName,
-      'nickname',
-    ),
     displayName: normalizeLabel(input.displayName, 'displayName'),
     username: normalizeLabel(input.username, 'username'),
     conversationId: normalizeConversationId(input.conversationId),
@@ -92,11 +88,6 @@ export function normalizeContactPatch(patch) {
   const next = {};
 
   for (const [key, value] of Object.entries(patch)) {
-    if (key === 'nickname') {
-      next.nickname = normalizeLabel(value, 'nickname');
-      continue;
-    }
-
     if (key === 'conversationId') {
       next.conversationId = normalizeConversationId(value);
       continue;

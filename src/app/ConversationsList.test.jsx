@@ -19,8 +19,7 @@ vi.mock('../stores/contacts-store.js', () => ({
     },
   }),
   getContactById: (contactId) => mocks.byId[contactId] ?? null,
-  getContactLabel: (contact) =>
-    contact.displayName || contact.nickname || contact.username || null,
+  getContactLabel: (contact) => contact.displayName || contact.username || null,
 }));
 
 // Partial mock: keep the real conversationLabel/conversationPeers derivations.
@@ -75,11 +74,10 @@ vi.mock('../shared/i18n', () => ({
   onLocaleChange: vi.fn(() => () => {}),
 }));
 
-function contact(contactId, nickname) {
+function contact(contactId, displayName) {
   return {
     contactId,
-    nickname,
-    displayName: null,
+    displayName,
     username: null,
     conversationId: null,
     savedAt: 0,

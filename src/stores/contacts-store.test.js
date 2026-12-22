@@ -35,7 +35,6 @@ function contact(contactId, conversationId) {
   return {
     contactId,
     conversationId,
-    nickname: contactId,
     displayName: contactId,
     username: contactId,
     savedAt: 1,
@@ -59,20 +58,16 @@ describe('contacts-store', () => {
     mocks.auth.userId = 'user-1';
   });
 
-  it('labels a contact by their current display name, not an old saved nickname', async () => {
+  it('labels a contact by their display name, then username', async () => {
     const { getContactLabel } = await import('./contacts-store.js');
     const saved = {
       ...contact('contact-1', null),
-      nickname: 'Old name',
-      displayName: 'New name',
+      displayName: 'Display name',
       username: 'handle',
     };
 
-    expect(getContactLabel(saved)).toBe('New name');
-    expect(getContactLabel({ ...saved, displayName: '' })).toBe('Old name');
-    expect(getContactLabel({ ...saved, displayName: '', nickname: '' })).toBe(
-      'handle',
-    );
+    expect(getContactLabel(saved)).toBe('Display name');
+    expect(getContactLabel({ ...saved, displayName: '' })).toBe('handle');
   });
 
   it('does not reuse cached contacts after logout in handleHangUp', async () => {
