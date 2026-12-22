@@ -5,7 +5,7 @@ import {
   createContactsLocalStorageRepository,
   createContactsD1Repository,
 } from '@storage/contacts';
-import type { ContactPatch, ContactRecord } from '@storage/contacts';
+import type { ContactRecord } from '@storage/contacts';
 
 export type Contact = ContactRecord;
 
@@ -52,21 +52,6 @@ function recordsById(records: Contact[]): Record<string, Contact> {
   return byId;
 }
 
-async function patchContactState(
-  contactId: string,
-  patch: Pick<ContactPatch, 'nickname' | 'conversationId'>,
-  action: string,
-): Promise<Contact | null> {
-  try {
-    const updated = await getRepo().patch(contactId, patch);
-    if (updated) setState('byId', contactId, updated);
-    return updated;
-  } catch (error) {
-    logFailure(action, error, { contactId });
-    return null;
-  }
-}
-
 // ---------- reads ----------
 
 export function getContactsStore() {
@@ -91,9 +76,9 @@ export function getContactByConversationId(
   return null;
 }
 
-/** Display label precedence for a contact; null when no name is known. */
+/** Display label for a contact; null when no name is known. */
 export function getContactLabel(contact: Contact): string | null {
-  return contact.nickname || contact.displayName || contact.username || null;
+  return contact.displayName || contact.username || null;
 }
 
 export function getContactsIsHydrated(): boolean {
@@ -101,10 +86,6 @@ export function getContactsIsHydrated(): boolean {
 }
 
 // ---------- mutations ----------
-
-export async function updateContact(contactId: string, nickname: string) {
-  return patchContactState(contactId, { nickname }, 'updateContact');
-}
 
 /**
  * Cache a lazily-resolved conversationId onto the contact record so future
@@ -116,11 +97,12 @@ export async function cacheContactConversationId(
   contactId: string,
   conversationId: string,
 ): Promise<void> {
-  await patchContactState(
-    contactId,
-    { conversationId },
-    'cacheContactConversationId',
-  );
+  try {
+    const updated = await getRepo().patch(contactId, { conversationId });
+    if (updated) setState('byId', contactId, updated);
+  } catch (error) {
+    logFailure('cacheContactConversationId', error, { contactId });
+  }
 }
 
 export async function handleHangUp(

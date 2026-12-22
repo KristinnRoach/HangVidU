@@ -51,7 +51,7 @@ vi.mock('./message-sync.js', () => ({
 }));
 vi.mock('../contacts-store.js', () => ({
   getContactById: mocks.getContactById,
-  getContactLabel: (contact) => contact?.nickname ?? null,
+  getContactLabel: (contact) => contact?.displayName ?? null,
   cacheContactConversationId: mocks.cacheContactConversationId,
 }));
 vi.mock('../files-store.js', () => ({

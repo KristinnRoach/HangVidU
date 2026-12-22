@@ -30,7 +30,6 @@ const ContactPatchConversationIdSchema = z.string().min(1);
 
 export const ContactRecordSchema = z.object({
   contactId: ContactIdSchema,
-  nickname: ContactLabelSchema,
   displayName: ContactLabelSchema,
   username: ContactLabelSchema,
   conversationId: ContactConversationIdSchema,
@@ -40,7 +39,6 @@ export const ContactRecordSchema = z.object({
 
 export const ContactPatchSchema = z
   .object({
-    nickname: ContactLabelSchema.optional(),
     conversationId: ContactPatchConversationIdSchema.optional(),
     lastInteractionAt: ContactTimestampSchema.optional(),
   })

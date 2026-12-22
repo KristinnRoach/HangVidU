@@ -56,7 +56,7 @@ export function shortName(name: string): string {
 }
 
 /**
- * Display label: DMs prefer the contact label (nickname et al) over the
+ * Display label: DMs prefer the contact label over the
  * member's directory name; groups prefer the title over joined member names.
  * Returns full names — callers truncate for tight layouts (shortName).
  * Null when no name is known.
