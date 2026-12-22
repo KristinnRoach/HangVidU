@@ -39,6 +39,7 @@ vi.mock('@stores/user-profile-store', () => ({
   setDiscoverable: vi.fn(),
 }));
 
+vi.mock('./sections/CallsSection', () => ({ CallsSection: () => null }));
 vi.mock('./sections/NotificationsSection', () => ({
   NotificationsSection: () => null,
 }));

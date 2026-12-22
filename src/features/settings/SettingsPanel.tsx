@@ -2,6 +2,7 @@ import { Show } from 'solid-js';
 
 import { useAuth } from '@auth';
 
+import { CallsSection } from './sections/CallsSection';
 import { LanguageSection } from './sections/LanguageSection';
 import { NotificationsSection } from './sections/NotificationsSection';
 import { ProfileSection } from './sections/ProfileSection';
@@ -27,6 +28,9 @@ export function SettingsPanel() {
           <NotificationsSection />
         </div>
       </Show>
+      <div class='py-4 first:pt-0 last:pb-0'>
+        <CallsSection />
+      </div>
       <div class='py-4 first:pt-0 last:pb-0'>
         <LanguageSection />
       </div>
