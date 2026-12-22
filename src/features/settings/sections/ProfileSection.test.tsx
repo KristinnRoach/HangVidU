@@ -246,7 +246,7 @@ describe('ProfileSection', () => {
 
     render(() => <ProfileSection />);
     const checkbox = screen.getByRole('checkbox', {
-      name: /^Share read receipts/,
+      name: 'Share read receipts',
     }) as HTMLInputElement;
     expect(checkbox.checked).toBe(true);
 
