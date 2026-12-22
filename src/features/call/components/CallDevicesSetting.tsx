@@ -144,6 +144,8 @@ export function CallDevicesSetting() {
     setError(null);
     try {
       await media()?.applyPreferredDevice(kind);
+      // An earlier choice can fail after this one was made.
+      setError(null);
     } catch (error) {
       console.error('[CallDevicesSetting] Failed to switch device:', error);
       setError(error);

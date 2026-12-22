@@ -119,6 +119,25 @@ it('switches the current call and reports when that fails', async () => {
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
+it('clears an earlier failure once a newer choice works', async () => {
+  inCall = true;
+  let failFirst!: (error: Error) => void;
+  let finishSecond!: () => void;
+  applyPreferredDevice
+    .mockReturnValueOnce(new Promise((_, reject) => (failFirst = reject)))
+    .mockReturnValueOnce(new Promise((resolve) => (finishSecond = resolve)));
+  render(() => <CallDevicesSetting />);
+  await vi.waitFor(() => expect(labels('Camera')).toHaveLength(3));
+
+  fireEvent.change(select('Camera'), { target: { value: 'cam-1' } });
+  fireEvent.change(select('Camera'), { target: { value: 'cam-2' } });
+  failFirst(new Error('in use'));
+  await screen.findByRole('alert');
+  finishSecond();
+
+  await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+});
+
 it('asks only for hidden kinds, then lists them and stops capturing', async () => {
   devices = [device('videoinput'), named[1]!];
   const stop = vi.fn();
