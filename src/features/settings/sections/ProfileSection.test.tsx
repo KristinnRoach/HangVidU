@@ -247,7 +247,8 @@ describe('ProfileSection', () => {
     render(() => <ProfileSection />);
     const checkbox = screen.getByRole('checkbox', {
       name: 'Share read receipts',
-      description: "When off, I won't see others' read receipts either.",
+      description:
+        "Lets others see if I've read their messages. When off, I can't see if they've read mine.",
     }) as HTMLInputElement;
     expect(checkbox.checked).toBe(true);
 

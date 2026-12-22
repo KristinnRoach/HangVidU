@@ -14,7 +14,7 @@
   "settings.profile_load_failed": "Couldn't load your profile.",
   "settings.discoverable_hint": "By searching for my username or email.",
   "settings.share_read_receipts": "Share read receipts",
-  "settings.share_read_receipts_hint": "When off, I won't see others' read receipts either.",
+  "settings.share_read_receipts_hint": "Lets others see if I've read their messages. When off, I can't see if they've read mine.",
   "settings.share_read_receipts_saved": "Read receipt setting saved.",
   "settings.error.display_name_required": "Enter a display name.",
   "settings.error.display_name_too_long": "Display name must be {max} characters or fewer.",
