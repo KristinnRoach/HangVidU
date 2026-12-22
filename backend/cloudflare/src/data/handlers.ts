@@ -496,7 +496,6 @@ export async function handleDataRequest(
         callerId,
         {
           contactId,
-          nickname: typeof body?.nickname === 'string' ? body.nickname : '',
           conversationId: str(body?.conversationId),
           savedAt: numOrUndef(body?.savedAt) ?? now,
           lastInteractionAt: numOrUndef(body?.lastInteractionAt) ?? now,
@@ -524,8 +523,6 @@ export async function handleDataRequest(
     if (request.method === 'PATCH') {
       const body = await readJson(request);
       const updated = await patchContact(env.DB, callerId, contactId, {
-        nickname:
-          typeof body?.nickname === 'string' ? body.nickname : undefined,
         conversationId: str(body?.conversationId) ?? undefined,
         lastInteractionAt: numOrUndef(body?.lastInteractionAt),
       });
@@ -937,7 +934,6 @@ function toWireContact(row: ContactRow) {
     contactId: row.contact_id,
     username: row.username ?? '',
     displayName: row.display_name ?? '',
-    nickname: row.nickname ?? '',
     conversationId: row.conversation_id,
     savedAt: row.saved_at,
     lastInteractionAt: row.last_interaction_at,

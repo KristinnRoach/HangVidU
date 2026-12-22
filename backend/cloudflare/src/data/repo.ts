@@ -281,12 +281,12 @@ export async function lookupByEmailHash(
 
 // --- contacts ---------------------------------------------------------------
 
+// The contacts table also has an unused `nickname` column (defaults to '').
 export interface ContactRow {
   owner_id: string;
   contact_id: string;
   username: string | null;
   display_name: string | null;
-  nickname: string;
   conversation_id: string | null;
   saved_at: number;
   last_interaction_at: number;
@@ -320,7 +320,6 @@ export async function listContacts(
 
 export interface NewContact {
   contactId: string;
-  nickname: string;
   conversationId: string | null;
   savedAt: number;
   lastInteractionAt: number;
@@ -356,10 +355,9 @@ function contactUpsert(
   return db
     .prepare(
       `INSERT INTO contacts
-         (owner_id, contact_id, nickname, conversation_id, saved_at, last_interaction_at)
-       VALUES (?, ?, ?, ?, ?, ?)
+         (owner_id, contact_id, conversation_id, saved_at, last_interaction_at)
+       VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(owner_id, contact_id) DO UPDATE SET
-         nickname            = excluded.nickname,
          conversation_id     = COALESCE(excluded.conversation_id, contacts.conversation_id),
          saved_at            = excluded.saved_at,
          last_interaction_at = excluded.last_interaction_at`,
@@ -367,7 +365,6 @@ function contactUpsert(
     .bind(
       ownerId,
       c.contactId,
-      c.nickname,
       c.conversationId,
       c.savedAt,
       c.lastInteractionAt,
@@ -382,8 +379,8 @@ function contactConnectUpsert(
   return db
     .prepare(
       `INSERT INTO contacts
-         (owner_id, contact_id, nickname, conversation_id, saved_at, last_interaction_at)
-       VALUES (?, ?, ?, ?, ?, ?)
+         (owner_id, contact_id, conversation_id, saved_at, last_interaction_at)
+       VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(owner_id, contact_id) DO UPDATE SET
          conversation_id     = excluded.conversation_id,
          last_interaction_at = excluded.last_interaction_at`,
@@ -391,7 +388,6 @@ function contactConnectUpsert(
     .bind(
       ownerId,
       c.contactId,
-      c.nickname,
       c.conversationId,
       c.savedAt,
       c.lastInteractionAt,
@@ -427,14 +423,12 @@ export async function connectUsers(
   await db.batch([
     contactConnectUpsert(db, a, {
       contactId: b,
-      nickname: '',
       conversationId,
       savedAt: now,
       lastInteractionAt: now,
     }),
     contactConnectUpsert(db, b, {
       contactId: a,
-      nickname: '',
       conversationId,
       savedAt: now,
       lastInteractionAt: now,
@@ -444,7 +438,6 @@ export async function connectUsers(
 }
 
 export interface ContactPatch {
-  nickname?: string;
   conversationId?: string;
   lastInteractionAt?: number;
 }
@@ -470,18 +463,11 @@ export async function patchContact(
   await db
     .prepare(
       `UPDATE contacts SET
-         nickname            = COALESCE(?, nickname),
          conversation_id     = COALESCE(?, conversation_id),
          last_interaction_at = COALESCE(?, last_interaction_at)
        WHERE owner_id = ? AND contact_id = ?`,
     )
-    .bind(
-      patch.nickname ?? null,
-      conversationId,
-      patch.lastInteractionAt ?? null,
-      ownerId,
-      contactId,
-    )
+    .bind(conversationId, patch.lastInteractionAt ?? null, ownerId, contactId)
     .run();
   return db
     .prepare(`${CONTACT_SELECT} WHERE c.owner_id = ? AND c.contact_id = ?`)
