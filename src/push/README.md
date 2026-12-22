@@ -5,7 +5,9 @@ Import through [index.js](index.js). It exports `PushNotifications`,
 The [client](push-notifications.js) owns permission and subscription operations.
 
 `setup` subscribes to call and conversation events and invokes the client's
-notification methods. Message push is initiated by the app after a persistent
+notification methods. Turning notifications off in Settings calls the client's
+`optOut()`, saved on the device so later logins don't re-enable push; logout only
+unsubscribes. Message push is initiated by the app after a persistent
 send; it is not a database-only trigger. Backend Functions validate requests,
 store subscriptions, and deliver web push. [sw/](sw/) owns native display and click
 routing. Keep in-app notification UI separate from this delivery path.

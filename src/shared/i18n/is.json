@@ -8,6 +8,8 @@
   "settings.username": "Notandanafn",
   "settings.username_readonly_hint": "Ekki hægt að breyta fyrir reikninga sem skrá sig inn með notandanafni og lykilorði.",
   "settings.discoverable": "Leyfa öðrum að finna mig",
+  "settings.notifications": "Fá tilkynningar um símtöl og skilaboð í þessu tæki",
+  "settings.notifications_ringer": "Símtöl hringja áfram í HangVidU Ringer appinu.",
   "settings.profile_saved": "Prófíll vistaður.",
   "settings.discoverable_saved": "Leitarstilling vistuð.",
   "settings.save_failed": "Ekki tókst að vista breytingar. Reyndu aftur.",

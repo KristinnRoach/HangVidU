@@ -40,6 +40,10 @@ vi.mock('@stores/user-profile-store', () => ({
   setShareReadReceipts: vi.fn(),
 }));
 
+vi.mock('./sections/NotificationsSection', () => ({
+  NotificationsSection: () => null,
+}));
+
 import { SettingsButton } from './SettingsButton';
 
 describe('SettingsButton', () => {
