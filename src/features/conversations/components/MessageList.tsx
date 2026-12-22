@@ -34,6 +34,7 @@ import type {
   UserChatMessage,
 } from '@stores/conversation/types.js';
 import { createConversationFileObjectUrl } from '@stores/files-store';
+import { getLoggedInUserProfile } from '@stores/user-profile-store';
 
 import {
   attachmentPreviewKey,
@@ -45,7 +46,6 @@ import {
   formatTimestamp,
   TIMESTAMP_THRESHOLD_MS,
 } from '../utils/format-timestamp.js';
-import { readReceiptsEnabled } from '../read-receipts.js';
 
 import { StartCallButton } from '@features/call';
 
@@ -127,9 +127,10 @@ export function MessageList() {
 
   // Id of the newest own message the peer has read. Only that one shows the
   // checkmark — a tick on every earlier message is noise, since read is
-  // cumulative. Null when receipts are off or nothing has been read yet.
+  // cumulative. Null when nothing has been read yet, or while this user's own
+  // receipts are off (hiding yours hides theirs) or their setting is unknown.
   const lastReadByPeerId = createMemo(() => {
-    if (!readReceiptsEnabled()) return null;
+    if (!getLoggedInUserProfile()?.shareReadReceipts) return null;
     const readAt = peerLastReadAt();
     if (!readAt) return null;
     for (let i = state.messages.length - 1; i >= 0; i--) {

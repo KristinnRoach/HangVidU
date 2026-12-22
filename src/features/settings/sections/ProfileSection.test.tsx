@@ -26,6 +26,7 @@ const [loadFailed, setLoadFailed] = createSignal(false);
 const mocks = vi.hoisted(() => ({
   updateOwnProfile: vi.fn(),
   setDiscoverable: vi.fn(),
+  setShareReadReceipts: vi.fn(),
   retryLoad: vi.fn(),
 }));
 
@@ -43,6 +44,7 @@ vi.mock('@stores/user-profile-store', () => ({
   retryLoggedInUserProfileLoad: () => mocks.retryLoad(),
   updateOwnProfile: (patch: OwnProfilePatch) => mocks.updateOwnProfile(patch),
   setDiscoverable: (value: boolean) => mocks.setDiscoverable(value),
+  setShareReadReceipts: (value: boolean) => mocks.setShareReadReceipts(value),
 }));
 
 import { ProfileSection } from './ProfileSection';
@@ -55,6 +57,7 @@ function seedProfile(overrides: Partial<LoggedInUserProfile> = {}) {
     username: 'alice_1',
     email: 'alice@example.com',
     discoverable: true,
+    shareReadReceipts: true,
     usernameEditable: true,
     ...overrides,
   });
@@ -205,7 +208,6 @@ describe('ProfileSection', () => {
     seedProfile({ discoverable: true });
     mocks.setDiscoverable.mockImplementationOnce(async (next: boolean) => {
       setProfile({ ...profile()!, discoverable: next });
-      return next;
     });
 
     render(() => <ProfileSection />);
@@ -226,6 +228,39 @@ describe('ProfileSection', () => {
 
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     mocks.setDiscoverable.mockRejectedValueOnce(new Error('network down'));
+    fireEvent.click(checkbox);
+
+    expect(await screen.findByRole('alert')).toHaveProperty(
+      'textContent',
+      "Couldn't save changes. Try again.",
+    );
+    expect(checkbox.checked).toBe(false);
+    errorSpy.mockRestore();
+  });
+
+  it('saves read receipt sharing on toggle and reverts if saving fails', async () => {
+    seedProfile();
+    mocks.setShareReadReceipts.mockImplementationOnce(async (next: boolean) => {
+      setProfile({ ...profile()!, shareReadReceipts: next });
+    });
+
+    render(() => <ProfileSection />);
+    const checkbox = screen.getByRole('checkbox', {
+      name: /^Share read receipts/,
+    }) as HTMLInputElement;
+    expect(checkbox.checked).toBe(true);
+
+    fireEvent.click(checkbox);
+    expect(await screen.findByRole('status')).toHaveProperty(
+      'textContent',
+      'Read receipt setting saved.',
+    );
+    expect(mocks.setShareReadReceipts).toHaveBeenCalledWith(false);
+    expect(mocks.setDiscoverable).not.toHaveBeenCalled();
+    expect(checkbox.checked).toBe(false);
+
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    mocks.setShareReadReceipts.mockRejectedValueOnce(new Error('network down'));
     fireEvent.click(checkbox);
 
     expect(await screen.findByRole('alert')).toHaveProperty(

@@ -12,6 +12,8 @@
   "settings.discoverable_saved": "Leitarstilling vistuð.",
   "settings.save_failed": "Ekki tókst að vista breytingar. Reyndu aftur.",
   "settings.profile_load_failed": "Ekki tókst að sækja prófílinn þinn.",
+  "settings.share_read_receipts": "Deila leskvittunum. Þegar slökkt er á þessu sjá aðrir ekki að ég hafi lesið skilaboðin þeirra og ég sé ekki að þeir hafi lesið mín.",
+  "settings.share_read_receipts_saved": "Stilling fyrir leskvittanir vistuð.",
   "settings.error.display_name_required": "Sláðu inn birtingarnafn.",
   "settings.error.display_name_too_long": "Birtingarnafn má vera að hámarki {max} stafir.",
   "shared.close": "Loka",
