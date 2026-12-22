@@ -338,7 +338,6 @@ describe('contacts CRUD', () => {
 
     await req('POST', '/users/me/contacts', alice, {
       contactId: 'bob',
-      nickname: 'Bob',
       conversationId: resolved.conversationId,
     });
 
@@ -346,13 +345,17 @@ describe('contacts CRUD', () => {
     expect(list.contacts).toHaveLength(1);
     expect(list.contacts[0]).toMatchObject({
       contactId: 'bob',
-      nickname: 'Bob',
       conversationId: resolved.conversationId,
     });
 
-    await req('PATCH', '/users/me/contacts/bob', alice, { nickname: 'Bobby' });
+    await req('PATCH', '/users/me/contacts/bob', alice, {
+      lastInteractionAt: 123,
+    });
     list = await (await req('GET', '/users/me/contacts', alice)).json();
-    expect(list.contacts[0].nickname).toBe('Bobby');
+    expect(list.contacts[0]).toMatchObject({
+      conversationId: resolved.conversationId,
+      lastInteractionAt: 123,
+    });
 
     await req('DELETE', '/users/me/contacts/bob', alice);
     list = await (await req('GET', '/users/me/contacts', alice)).json();
@@ -363,7 +366,6 @@ describe('contacts CRUD', () => {
     const alice = await signToken('alice');
     await req('POST', '/users/me/contacts', alice, {
       contactId: 'bob',
-      nickname: 'Bob',
       conversationId: '00000000-0000-4000-8000-000000000000',
     });
     const list = await (await req('GET', '/users/me/contacts', alice)).json();
