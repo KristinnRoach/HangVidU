@@ -699,13 +699,12 @@ describe('PUT /conversations/:id/read round-trip', () => {
     };
 
     try {
+      const event = bChannel.next();
       await share(false);
-      const noEvent = nextOrNoMessage(bChannel);
       expect(await read()).toBeGreaterThan(0);
-      expect(await noEvent).toBe(NO_MESSAGE);
+      expect(await nextOrNoMessage({ next: () => event })).toBe(NO_MESSAGE);
 
       await share(true);
-      const event = bChannel.next();
       const lastReadAt = await read();
       expect(await event).toEqual({ t: 'read', userId: 'user-a', lastReadAt });
     } finally {
