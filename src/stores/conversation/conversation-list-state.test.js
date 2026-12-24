@@ -27,7 +27,7 @@ import {
   conversationListState,
   getLastReadAt,
   markConversationRead,
-  recordConversationListMessage,
+  recordConversationActivity,
   refreshConversationListState,
   startConversationListSync,
   updateMemberLastReadAt,
@@ -61,18 +61,103 @@ describe('markConversationRead', () => {
           id: 'conversation-1',
           kind: 'direct',
           members: [{ user_id: 'me' }, { user_id: 'peer' }],
-          latest_sent_at: 1000,
-          latest_sender_id: 'peer',
+          latest_activity_at: 1000,
+          latest_incoming_message_at: 1000,
+          latest_missed_call_at: null,
         },
       ]),
     });
 
-    recordConversationListMessage('conversation-1', 2000, 'me');
+    recordConversationActivity('conversation-1', {
+      sentAt: 2000,
+      category: 'message',
+      isOwn: true,
+    });
+    recordConversationActivity('conversation-1', {
+      sentAt: 1500,
+      category: 'missed_call',
+      isOwn: false,
+    });
     await refreshConversationListState();
 
-    expect(conversationListState().get('conversation-1')?.latestSentAt).toBe(
-      2000,
-    );
+    expect(conversationListState().get('conversation-1')).toMatchObject({
+      latestActivityAt: 2000,
+      latestIncomingMessageAt: 1000,
+      latestMissedCallAt: 1500,
+    });
+  });
+
+  it('tracks silent, message, and missed-call activity independently', () => {
+    recordConversationActivity('conversation-1', {
+      sentAt: 1000,
+      category: 'message',
+      isOwn: false,
+    });
+    recordConversationActivity('conversation-1', {
+      sentAt: 2000,
+      category: 'silent',
+      isOwn: false,
+    });
+    recordConversationActivity('conversation-1', {
+      sentAt: 2500,
+      category: 'missed_call',
+      isOwn: true,
+    });
+    recordConversationActivity('conversation-1', {
+      sentAt: 3000,
+      category: 'missed_call',
+      isOwn: false,
+    });
+
+    expect(conversationListState().get('conversation-1')).toMatchObject({
+      latestActivityAt: 3000,
+      latestIncomingMessageAt: 1000,
+      latestMissedCallAt: 3000,
+    });
+  });
+
+  it('applies mailbox activity categories without treating silent events as unread', async () => {
+    vi.mocked(getLoggedInUserId).mockReturnValue('me');
+    vi.mocked(getConversationsClient).mockReturnValue({
+      list: vi.fn().mockResolvedValue([
+        {
+          id: 'conversation-1',
+          kind: 'direct',
+          members: [{ user_id: 'me' }, { user_id: 'peer' }],
+          latest_activity_at: 1000,
+          latest_incoming_message_at: null,
+          latest_missed_call_at: null,
+        },
+      ]),
+    });
+
+    startConversationListSync();
+    await Promise.resolve();
+    const onEnvelope = mocks.subscribe.mock.calls[0][1];
+
+    onEnvelope({
+      t: 'activity',
+      conversationId: 'conversation-1',
+      category: 'silent',
+      sentAt: 2000,
+    });
+    expect(conversationListState().get('conversation-1')).toMatchObject({
+      latestActivityAt: 2000,
+      latestIncomingMessageAt: 0,
+      latestMissedCallAt: 0,
+    });
+
+    onEnvelope({
+      t: 'activity',
+      conversationId: 'conversation-1',
+      category: 'missed_call',
+      sentAt: 2500,
+    });
+    expect(conversationListState().get('conversation-1')).toMatchObject({
+      latestActivityAt: 2500,
+      latestIncomingMessageAt: 0,
+      latestMissedCallAt: 2500,
+    });
   });
 
   it('ignores an older refresh that resolves after the latest refresh', async () => {
@@ -112,8 +197,9 @@ describe('markConversationRead', () => {
             { user_id: 'me', display_name: 'Me' },
             { user_id: 'peer', display_name: 'Peer' },
           ],
-          latest_sent_at: 1000,
-          latest_sender_id: 'peer',
+          latest_activity_at: 1000,
+          latest_incoming_message_at: 1000,
+          latest_missed_call_at: null,
         },
       ]),
     });
@@ -124,13 +210,15 @@ describe('markConversationRead', () => {
       conversationId: 'group-1',
       kind: 'group',
       title: 'Project Room',
-      latestSenderId: 'peer',
+      latestActivityAt: 1000,
+      latestIncomingMessageAt: 1000,
+      latestMissedCallAt: 0,
     });
   });
 
   it('takes seed members but keeps a read marker a broadcast moved past', async () => {
     vi.mocked(getLoggedInUserId).mockReturnValue('me');
-    const row = (peerReadAt, latestSentAt) => ({
+    const row = (peerReadAt, latestActivityAt) => ({
       id: 'dm-1',
       kind: 'direct',
       title: null,
@@ -139,8 +227,9 @@ describe('markConversationRead', () => {
         { user_id: 'me', display_name: 'Me', last_read_at: 0 },
         { user_id: 'peer', display_name: 'Peer', last_read_at: peerReadAt },
       ],
-      latest_sent_at: latestSentAt,
-      latest_sender_id: 'me',
+      latest_activity_at: latestActivityAt,
+      latest_incoming_message_at: null,
+      latest_missed_call_at: null,
     });
 
     vi.mocked(getConversationsClient).mockReturnValue({
@@ -150,7 +239,11 @@ describe('markConversationRead', () => {
 
     // Live broadcast + a local send, both newer than the next snapshot.
     updateMemberLastReadAt('dm-1', 'peer', 900);
-    recordConversationListMessage('dm-1', 2000, 'me');
+    recordConversationActivity('dm-1', {
+      sentAt: 2000,
+      category: 'message',
+      isOwn: true,
+    });
 
     vi.mocked(getConversationsClient).mockReturnValue({
       list: vi.fn().mockResolvedValue([row(100, 1000)]),
@@ -161,7 +254,7 @@ describe('markConversationRead', () => {
     expect(
       seeded.members.find((member) => member.user_id === 'peer'),
     ).toMatchObject({ display_name: 'Peer', last_read_at: 900 });
-    expect(seeded.latestSentAt).toBe(2000);
+    expect(seeded.latestActivityAt).toBe(2000);
   });
 
   it('can subscribe again after being stopped', () => {
@@ -241,8 +334,9 @@ describe('updateMemberLastReadAt', () => {
             { user_id: 'me', display_name: 'Me', last_read_at: 0 },
             { user_id: 'peer', display_name: 'Peer', last_read_at: 500 },
           ],
-          latest_sent_at: 1000,
-          latest_sender_id: 'me',
+          latest_activity_at: 1000,
+          latest_incoming_message_at: null,
+          latest_missed_call_at: null,
         },
       ]),
     });

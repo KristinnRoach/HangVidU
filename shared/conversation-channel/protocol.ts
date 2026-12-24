@@ -51,6 +51,46 @@ export const SYSTEM_MESSAGE_TYPES = [
 ] as const;
 export type SystemMessageType = (typeof SYSTEM_MESSAGE_TYPES)[number];
 
+export const MISSED_CALL_SYSTEM_TYPES = [
+  'call.unanswered',
+  'call.busy',
+] as const satisfies readonly SystemMessageType[];
+
+export const CONVERSATION_ACTIVITY_CATEGORIES = [
+  'message',
+  'missed_call',
+  'silent',
+] as const;
+export type ConversationActivityCategory =
+  (typeof CONVERSATION_ACTIVITY_CATEGORIES)[number];
+
+export function isConversationActivityCategory(
+  value: unknown,
+): value is ConversationActivityCategory {
+  return CONVERSATION_ACTIVITY_CATEGORIES.includes(
+    value as ConversationActivityCategory,
+  );
+}
+
+/**
+ * Positive allowlist for conversation-list attention state. System events stay
+ * `'silent'` by default unless explicitly listed in `MISSED_CALL_SYSTEM_TYPES`.
+ */
+export function classifyMessageActivity(
+  kind: WireMessage['kind'],
+  systemType?: SystemMessageType | null,
+): ConversationActivityCategory {
+  if (kind === 'text' || kind === 'file') return 'message';
+  if (
+    kind === 'system' &&
+    systemType != null &&
+    (MISSED_CALL_SYSTEM_TYPES as readonly string[]).includes(systemType)
+  ) {
+    return 'missed_call';
+  }
+  return 'silent';
+}
+
 export interface CallCompletedMetadata {
   audioOnly: boolean;
   durationSeconds: number;

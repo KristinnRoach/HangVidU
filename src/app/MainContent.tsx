@@ -68,7 +68,7 @@ export default function MainContent() {
     return (
       [...conversationListState().values()]
         .filter((conversation) => Boolean(conversation.kind))
-        .sort((a, b) => b.latestSentAt - a.latestSentAt)
+        .sort((a, b) => b.latestActivityAt - a.latestActivityAt)
         .at(0) ?? null
     );
   }

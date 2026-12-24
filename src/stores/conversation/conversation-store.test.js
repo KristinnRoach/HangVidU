@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
   getLoggedInUserProfile: vi.fn(),
   createMessageSyncRepository: vi.fn(),
   markConversationRead: vi.fn(),
-  recordConversationListMessage: vi.fn(),
+  recordConversationActivity: vi.fn(),
   ensureDirectConversationListed: vi.fn(),
   refreshConversationListState: vi.fn(),
   updateMemberLastReadAt: vi.fn(),
@@ -32,7 +32,7 @@ vi.mock('../user-profile-store', () => ({
 }));
 vi.mock('./conversation-list-state', () => ({
   markConversationRead: mocks.markConversationRead,
-  recordConversationListMessage: mocks.recordConversationListMessage,
+  recordConversationActivity: mocks.recordConversationActivity,
   ensureDirectConversationListed: mocks.ensureDirectConversationListed,
   refreshConversationListState: mocks.refreshConversationListState,
   updateMemberLastReadAt: mocks.updateMemberLastReadAt,
@@ -129,8 +129,9 @@ describe('conversation-store', () => {
             members: [
               { user_id: 'contact-1', display_name: null, joined_at: 0 },
             ],
-            latestSentAt: 0,
-            latestSenderId: null,
+            latestActivityAt: 0,
+            latestIncomingMessageAt: 0,
+            latestMissedCallAt: 0,
           },
         ],
       ]),
@@ -275,16 +276,48 @@ describe('conversation-store', () => {
     });
   });
 
-  it('records DM activity for the latest watcher message', async () => {
+  it('records classified activity for the latest watcher message', async () => {
     const store = await import('./conversation-store.js');
     await store.openDirectConversation('contact-1');
 
     watch.emit([envelope({ messageId: 'msg-1', sentAt: 5 })]);
-
-    expect(mocks.recordConversationListMessage).toHaveBeenCalledWith(
+    expect(mocks.recordConversationActivity).toHaveBeenLastCalledWith(
       'conversation-1',
-      5,
-      'user-a',
+      { sentAt: 5, category: 'message', isOwn: false },
+    );
+
+    watch.emit([
+      envelope({
+        messageId: 'sys-completed',
+        sentAt: 6,
+        payload: {
+          type: 'system',
+          systemType: 'call.completed',
+          callerUId: 'user-a',
+          audioOnly: true,
+          durationSeconds: 42,
+        },
+      }),
+    ]);
+    expect(mocks.recordConversationActivity).toHaveBeenLastCalledWith(
+      'conversation-1',
+      { sentAt: 6, category: 'silent', isOwn: false },
+    );
+
+    watch.emit([
+      envelope({
+        messageId: 'sys-missed',
+        sentAt: 7,
+        payload: {
+          type: 'system',
+          systemType: 'call.unanswered',
+          callerUId: 'user-a',
+        },
+      }),
+    ]);
+    expect(mocks.recordConversationActivity).toHaveBeenLastCalledWith(
+      'conversation-1',
+      { sentAt: 7, category: 'missed_call', isOwn: false },
     );
   });
 

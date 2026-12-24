@@ -14,6 +14,7 @@ import {
   type ConversationListItem,
 } from '@storage/conversations/conversation-mapper.js';
 import type { ConversationMember } from '@storage/conversations/data-client';
+import type { ConversationActivityCategory } from '../../../shared/conversation-channel/protocol';
 
 export type Conversation = Omit<ConversationListItem, 'kind'> & {
   kind: ConversationListItem['kind'] | null;
@@ -143,33 +144,53 @@ export function updateMemberLastReadAt(
 function upsert(conversationId: string, next: Partial<Conversation>): void {
   setListState((prev) => {
     const cur = prev.get(conversationId);
-    const latestSentAt = next.latestSentAt ?? cur?.latestSentAt ?? 0;
-    if (cur && cur.latestSentAt > latestSentAt) return prev; // older: ignore
+    const latestActivityAt = Math.max(
+      cur?.latestActivityAt ?? 0,
+      next.latestActivityAt ?? 0,
+    );
+    const latestIncomingMessageAt = Math.max(
+      cur?.latestIncomingMessageAt ?? 0,
+      next.latestIncomingMessageAt ?? 0,
+    );
+    const latestMissedCallAt = Math.max(
+      cur?.latestMissedCallAt ?? 0,
+      next.latestMissedCallAt ?? 0,
+    );
     return new Map(prev).set(conversationId, {
       conversationId,
       kind: 'kind' in next ? (next.kind ?? null) : (cur?.kind ?? null),
       title: 'title' in next ? (next.title ?? null) : (cur?.title ?? null),
       members: 'members' in next ? (next.members ?? []) : (cur?.members ?? []),
-      latestSentAt,
-      latestSenderId:
-        'latestSenderId' in next
-          ? (next.latestSenderId ?? null)
-          : (cur?.latestSenderId ?? null),
+      latestActivityAt,
+      latestIncomingMessageAt,
+      latestMissedCallAt,
     });
   });
 }
 
 /**
- * Record activity for the open conversation's message stream. Covers
- * the sender's OWN send, which never comes back over the mailbox (the server
- * fans `activity` to other members only).
+ * Record classified conversation activity. Covers both live mailbox pings and
+ * the open conversation's stream (including the user's own sends, which are
+ * never echoed over the mailbox).
  */
-export function recordConversationListMessage(
+export function recordConversationActivity(
   conversationId: string,
-  latestSentAt: number,
-  latestSenderId: string | null,
+  activity: {
+    sentAt: number;
+    category: ConversationActivityCategory;
+    isOwn: boolean;
+  },
 ): void {
-  upsert(conversationId, { latestSentAt, latestSenderId });
+  upsert(conversationId, {
+    latestActivityAt: activity.sentAt,
+    ...(activity.isOwn
+      ? {}
+      : activity.category === 'message'
+        ? { latestIncomingMessageAt: activity.sentAt }
+        : activity.category === 'missed_call'
+          ? { latestMissedCallAt: activity.sentAt }
+          : {}),
+  });
 }
 
 /**
@@ -246,17 +267,30 @@ export async function refreshConversationListState(): Promise<void> {
         // but two things the local row can hold are newer than the snapshot:
         // activity recorded in-tab since the request went out, and a read
         // marker a live broadcast advanced past what the query returned.
-        const locallyNewer = existing.latestSentAt > fetched.latestSentAt;
-        if (!locallyNewer && !hasNewerReadMarker(existing, fetched)) continue;
+        const latestActivityAt = Math.max(
+          existing.latestActivityAt,
+          fetched.latestActivityAt,
+        );
+        const latestIncomingMessageAt = Math.max(
+          existing.latestIncomingMessageAt,
+          fetched.latestIncomingMessageAt,
+        );
+        const latestMissedCallAt = Math.max(
+          existing.latestMissedCallAt,
+          fetched.latestMissedCallAt,
+        );
+        const hasNewerActivity =
+          latestActivityAt > fetched.latestActivityAt ||
+          latestIncomingMessageAt > fetched.latestIncomingMessageAt ||
+          latestMissedCallAt > fetched.latestMissedCallAt;
+        if (!hasNewerActivity && !hasNewerReadMarker(existing, fetched))
+          continue;
         map.set(rowKey, {
           ...fetched,
           members: mergeReadMarkers(existing.members, fetched.members),
-          latestSentAt: locallyNewer
-            ? existing.latestSentAt
-            : fetched.latestSentAt,
-          latestSenderId: locallyNewer
-            ? existing.latestSenderId
-            : fetched.latestSenderId,
+          latestActivityAt,
+          latestIncomingMessageAt,
+          latestMissedCallAt,
         });
       }
       return map;
@@ -314,9 +348,11 @@ export function startConversationListSync(): void {
       }
       if (envelope.t !== 'activity') return; // ignore call invites/responses
       const known = listState().has(envelope.conversationId);
-      upsert(envelope.conversationId, {
-        latestSentAt: envelope.sentAt,
-        latestSenderId: envelope.senderId,
+      // Mailbox activity is fanned to other members only, never the sender.
+      recordConversationActivity(envelope.conversationId, {
+        sentAt: envelope.sentAt,
+        category: envelope.category,
+        isOwn: false,
       });
       // A conversation created after the seed (new group, newly accepted
       // contact) arrives here without kind/title/members, and the list hides

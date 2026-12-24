@@ -283,49 +283,85 @@ describe('listConversations', () => {
     ]);
   });
 
-  it('uses message id to break latest-message timestamp ties', async () => {
+  it('separates recency from incoming message and missed-call timestamps', async () => {
     const convoId = await resolveOrCreateDirect(db, 'user-a', 'user-b', 1000);
     await insertMessage(
       db,
       convoId,
       'm1',
-      'user-a',
+      'user-b',
       'text',
-      'first',
+      'unread from peer',
       null,
       2000,
+    );
+    // Newer completed call and own message must advance recency without masking
+    // the peer's unread text or creating a missed call.
+    await insertCallSystemMessage(
+      db,
+      convoId,
+      'completed-1',
+      'user-b',
+      'call.completed',
+      JSON.stringify({ audioOnly: true, durationSeconds: 83 }),
+      3000,
+    );
+    await insertCallSystemMessage(
+      db,
+      convoId,
+      'declined-1',
+      'user-b',
+      'call.declined',
+      null,
+      3500,
     );
     await insertMessage(
       db,
       convoId,
       'm2',
-      'user-b',
+      'user-a',
       'text',
-      'second',
+      'own follow-up',
       null,
-      2000,
+      4000,
     );
 
-    const [conversation] = await listConversations(db, 'user-a');
-    expect(conversation.latest_sent_at).toBe(2000);
-    expect(conversation.latest_sender_id).toBe('user-b');
+    const [aView] = await listConversations(db, 'user-a');
+    expect(aView.latest_activity_at).toBe(4000);
+    expect(aView.latest_incoming_message_at).toBe(2000);
+    expect(aView.latest_missed_call_at).toBeNull();
   });
 
-  it('treats completed calls as neutral list activity', async () => {
+  it('surfaces unanswered and busy calls as missed calls for the callee only', async () => {
     const convoId = await resolveOrCreateDirect(db, 'user-a', 'user-b', 1000);
     await insertCallSystemMessage(
       db,
       convoId,
-      'completed-1',
+      'unanswered-1',
       'user-a',
-      'call.completed',
-      JSON.stringify({ audioOnly: true, durationSeconds: 83 }),
+      'call.unanswered',
+      null,
       2000,
     );
+    await insertCallSystemMessage(
+      db,
+      convoId,
+      'busy-1',
+      'user-a',
+      'call.busy',
+      null,
+      2500,
+    );
 
-    const [conversation] = await listConversations(db, 'user-b');
-    expect(conversation.latest_sent_at).toBe(2000);
-    expect(conversation.latest_sender_id).toBeNull();
+    const [callerView] = await listConversations(db, 'user-a');
+    expect(callerView.latest_activity_at).toBe(2500);
+    expect(callerView.latest_incoming_message_at).toBeNull();
+    expect(callerView.latest_missed_call_at).toBeNull();
+
+    const [calleeView] = await listConversations(db, 'user-b');
+    expect(calleeView.latest_activity_at).toBe(2500);
+    expect(calleeView.latest_incoming_message_at).toBeNull();
+    expect(calleeView.latest_missed_call_at).toBe(2500);
   });
 
   it("surfaces the caller's own read marker, defaulting to 0", async () => {

@@ -183,6 +183,7 @@
   "contact.save.confirm": "Vista tengilið?",
   "contact.none": "Engir vistaðir tengiliðir enn.",
   "contact.unread": "Ólesið",
+  "contact.missed_call": "Ósvarað símtal",
   "contact.action.call": "Hringja í {name}",
   "contact.action.edit": "Uppfæra tengilið",
   "contact.action.delete": "Eyða tengilið",

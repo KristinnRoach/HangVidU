@@ -49,10 +49,11 @@ export interface Conversation {
   title: string | null;
   created_at: number;
   updated_at: number;
-  // Latest-message meta for the conversation list (present on `list()`); null
-  // when the conversation has no messages yet.
-  latest_sent_at?: number | null;
-  latest_sender_id?: string | null;
+  // Activity timestamps for the conversation list (present on `list()`):
+  // recency (sort), newest incoming user message, and newest incoming missed call.
+  latest_activity_at?: number | null;
+  latest_incoming_message_at?: number | null;
+  latest_missed_call_at?: number | null;
   // Caller's own server-owned read marker (present on `list()`); drives the
   // cross-device unread badge. 0 = never read.
   last_read_at?: number;

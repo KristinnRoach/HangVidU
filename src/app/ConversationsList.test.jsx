@@ -103,8 +103,9 @@ describe('ConversationsList', { timeout: 60000 }, () => {
           kind: 'direct',
           title: null,
           members: [{ user_id: 'me' }, { user_id: 'contact-1' }],
-          latestSentAt: 100,
-          latestSenderId: 'me',
+          latestActivityAt: 100,
+          latestIncomingMessageAt: 0,
+          latestMissedCallAt: 0,
         },
       ],
       [
@@ -114,8 +115,9 @@ describe('ConversationsList', { timeout: 60000 }, () => {
           kind: 'direct',
           title: null,
           members: [{ user_id: 'me' }, { user_id: 'contact-2' }],
-          latestSentAt: 50,
-          latestSenderId: 'contact-2',
+          latestActivityAt: 50,
+          latestIncomingMessageAt: 50,
+          latestMissedCallAt: 0,
         },
       ],
     ]);
@@ -186,7 +188,7 @@ describe('ConversationsList', { timeout: 60000 }, () => {
     unmount();
   });
 
-  it('sorts active conversations first and marks unread rows', async () => {
+  it('sorts active conversations first and marks unread messages separately from missed calls', async () => {
     mocks.activity = new Map([
       [
         'conversation-1',
@@ -195,8 +197,9 @@ describe('ConversationsList', { timeout: 60000 }, () => {
           kind: 'direct',
           title: null,
           members: [{ user_id: 'me' }, { user_id: 'contact-1' }],
-          latestSentAt: 100,
-          latestSenderId: 'me',
+          latestActivityAt: 300,
+          latestIncomingMessageAt: 0,
+          latestMissedCallAt: 0,
         },
       ],
       [
@@ -206,8 +209,9 @@ describe('ConversationsList', { timeout: 60000 }, () => {
           kind: 'direct',
           title: null,
           members: [{ user_id: 'me' }, { user_id: 'contact-2' }],
-          latestSentAt: 200,
-          latestSenderId: 'contact-2',
+          latestActivityAt: 200,
+          latestIncomingMessageAt: 200,
+          latestMissedCallAt: 0,
         },
       ],
     ]);
@@ -219,9 +223,56 @@ describe('ConversationsList', { timeout: 60000 }, () => {
 
     expect(
       rows.map((row) => row.querySelector('.contact-name')?.textContent),
-    ).toEqual(['Bob', 'Alice']);
-    expect(rows[0].querySelector('.unread-badge')).not.toBeNull();
-    expect(rows[1].querySelector('.unread-badge')).toBeNull();
+    ).toEqual(['Alice', 'Bob']);
+    // Silent activity (e.g. completed call) sorts first without any badge.
+    expect(rows[0].querySelector('.unread-badge')).toBeNull();
+    expect(rows[0].querySelector('.missed-call-badge')).toBeNull();
+    // Unread message shows only the unread dot.
+    expect(rows[1].querySelector('.unread-badge')).not.toBeNull();
+    expect(rows[1].querySelector('.missed-call-badge')).toBeNull();
+
+    unmount();
+  });
+
+  it('shows a distinct missed-call indicator and keeps it independent of unread messages', async () => {
+    mocks.activity = new Map([
+      [
+        'conversation-1',
+        {
+          conversationId: 'conversation-1',
+          kind: 'direct',
+          title: null,
+          members: [{ user_id: 'me' }, { user_id: 'contact-1' }],
+          latestActivityAt: 200,
+          latestIncomingMessageAt: 0,
+          latestMissedCallAt: 200,
+        },
+      ],
+      [
+        'conversation-2',
+        {
+          conversationId: 'conversation-2',
+          kind: 'direct',
+          title: null,
+          members: [{ user_id: 'me' }, { user_id: 'contact-2' }],
+          latestActivityAt: 150,
+          latestIncomingMessageAt: 100,
+          latestMissedCallAt: 150,
+        },
+      ],
+    ]);
+    const { default: ConversationsList } =
+      await import('./ConversationsList.tsx');
+
+    const { container, unmount } = render(() => <ConversationsList />);
+    const rows = [...container.querySelectorAll('.conversation-entry')];
+
+    // Missed call only: missed-call icon without unread message dot.
+    expect(rows[0].querySelector('.unread-badge')).toBeNull();
+    expect(rows[0].querySelector('.missed-call-badge')).not.toBeNull();
+    // Both unread message and missed call: both indicators shown.
+    expect(rows[1].querySelector('.unread-badge')).not.toBeNull();
+    expect(rows[1].querySelector('.missed-call-badge')).not.toBeNull();
 
     unmount();
   });
@@ -239,8 +290,9 @@ describe('ConversationsList', { timeout: 60000 }, () => {
             { user_id: 'contact-1', display_name: 'Alice' },
             { user_id: 'contact-2', display_name: 'Bob' },
           ],
-          latestSentAt: 300,
-          latestSenderId: 'contact-2',
+          latestActivityAt: 300,
+          latestIncomingMessageAt: 300,
+          latestMissedCallAt: 0,
         },
       ],
     ]);

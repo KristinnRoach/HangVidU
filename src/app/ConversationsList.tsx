@@ -1,4 +1,5 @@
 import { For, Show, createMemo } from 'solid-js';
+import { PhoneMissed } from 'lucide-solid';
 import Button from '@components/Button';
 import { LoadBoundary } from '@components/LoadBoundary';
 import { Spinner } from '@components/Spinner';
@@ -24,7 +25,8 @@ type ConversationRow = {
   kind: 'direct' | 'group';
   label: string | null;
   peerUserId?: string;
-  hasUnread: boolean;
+  hasUnreadMessage: boolean;
+  hasMissedCall: boolean;
 };
 
 function createConversationRows() {
@@ -41,11 +43,10 @@ function createConversationRows() {
             : undefined;
         const label = conversationLabel(conversation);
         const lastReadAt = getLastReadAt(conversation.conversationId);
-        const hasUnread =
-          Boolean(me) &&
-          conversation.latestSenderId !== null &&
-          conversation.latestSenderId !== me &&
-          conversation.latestSentAt > lastReadAt;
+        const hasUnreadMessage =
+          Boolean(me) && conversation.latestIncomingMessageAt > lastReadAt;
+        const hasMissedCall =
+          Boolean(me) && conversation.latestMissedCallAt > lastReadAt;
 
         return [
           {
@@ -54,9 +55,10 @@ function createConversationRows() {
               kind: conversation.kind,
               label,
               peerUserId,
-              hasUnread,
+              hasUnreadMessage,
+              hasMissedCall,
             },
-            sortKey: conversation.latestSentAt,
+            sortKey: conversation.latestActivityAt,
             sortLabel: (label ?? '').toLowerCase(),
           },
         ];
@@ -149,7 +151,7 @@ function ConversationRow(props: { row: ConversationRow }) {
       >
         {shortName(label())}
       </button>
-      <Show when={props.row.hasUnread}>
+      <Show when={props.row.hasUnreadMessage}>
         <span
           class='unread-badge'
           aria-live='polite'
@@ -158,6 +160,17 @@ function ConversationRow(props: { row: ConversationRow }) {
           aria-label={t('contact.unread')}
         >
           <span aria-hidden='true'>•</span>
+        </span>
+      </Show>
+      <Show when={props.row.hasMissedCall}>
+        <span
+          class='missed-call-badge inline-flex shrink-0 items-center text-danger'
+          aria-live='polite'
+          aria-atomic='true'
+          role='status'
+          aria-label={t('contact.missed_call')}
+        >
+          <PhoneMissed size={15} aria-hidden='true' />
         </span>
       </Show>
       <Show when={props.row.peerUserId}>

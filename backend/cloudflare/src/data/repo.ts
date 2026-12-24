@@ -2,7 +2,10 @@
 // functions; the worker router (index.ts) is the only caller.
 
 import { convertToEnglishLetters } from '../../../../shared/utils/transliteration';
-import type { SystemMessageType } from '../../../../shared/conversation-channel/protocol';
+import {
+  MISSED_CALL_SYSTEM_TYPES,
+  type SystemMessageType,
+} from '../../../../shared/conversation-channel/protocol';
 
 export interface ConversationRow {
   id: string;
@@ -1041,40 +1044,49 @@ export async function listConversations(
 ): Promise<
   (ConversationRow & {
     members: MemberRow[];
-    latest_sent_at: number | null;
-    latest_sender_id: string | null;
+    latest_activity_at: number | null;
+    latest_incoming_message_at: number | null;
+    latest_missed_call_at: number | null;
     last_read_at: number;
   })[]
 > {
-  // latest_* feed the conversation list's MRU sort + unread badge (last message
-  // time + who sent it). last_read_at is the caller's own read marker (the JOIN
-  // is on m.user_id = caller), so the client can compute unread server-side
-  // rather than from per-device localStorage. Unlike the markers in `members`,
-  // it ignores share_read_receipts. ponytail: per-conversation
-  // correlated subqueries — fine at current scale; fold into a grouped join if
-  // the list grows large.
+  // Separate recency (sort) from incoming attention timestamps so silent call
+  // events (completed, declined) never trigger badges or mask older unread
+  // messages. last_read_at is the caller's own read marker (ignores
+  // share_read_receipts). ponytail: per-conversation correlated subqueries —
+  // fine at current scale; fold into a grouped join if the list grows large.
+  const missedCallPlaceholders = MISSED_CALL_SYSTEM_TYPES.map(() => '?').join(
+    ', ',
+  );
   const { results } = await db
     .prepare(
       `SELECT c.*,
               m.last_read_at AS last_read_at,
               (SELECT msg.created_at FROM messages msg
                 WHERE msg.conversation_id = c.id
-                ORDER BY msg.created_at DESC, msg.id DESC LIMIT 1) AS latest_sent_at,
-              (SELECT CASE WHEN msg.system_type = 'call.completed'
-                           THEN NULL ELSE msg.sender_id END
-                 FROM messages msg
+                ORDER BY msg.created_at DESC, msg.id DESC LIMIT 1) AS latest_activity_at,
+              (SELECT msg.created_at FROM messages msg
                 WHERE msg.conversation_id = c.id
-                ORDER BY msg.created_at DESC, msg.id DESC LIMIT 1) AS latest_sender_id
+                  AND msg.kind IN ('text', 'file')
+                  AND msg.sender_id <> ?
+                ORDER BY msg.created_at DESC, msg.id DESC LIMIT 1) AS latest_incoming_message_at,
+              (SELECT msg.created_at FROM messages msg
+                WHERE msg.conversation_id = c.id
+                  AND msg.kind = 'system'
+                  AND msg.system_type IN (${missedCallPlaceholders})
+                  AND msg.sender_id <> ?
+                ORDER BY msg.created_at DESC, msg.id DESC LIMIT 1) AS latest_missed_call_at
        FROM conversations c
        JOIN conversation_members m
          ON m.conversation_id = c.id AND m.user_id = ?
        ORDER BY c.updated_at DESC`,
     )
-    .bind(userId)
+    .bind(userId, ...MISSED_CALL_SYSTEM_TYPES, userId, userId)
     .all<
       ConversationRow & {
-        latest_sent_at: number | null;
-        latest_sender_id: string | null;
+        latest_activity_at: number | null;
+        latest_incoming_message_at: number | null;
+        latest_missed_call_at: number | null;
         last_read_at: number;
       }
     >();
@@ -1088,8 +1100,9 @@ export async function listConversations(
       title: c.title,
       created_at: c.created_at,
       updated_at: c.updated_at,
-      latest_sent_at: c.latest_sent_at,
-      latest_sender_id: c.latest_sender_id,
+      latest_activity_at: c.latest_activity_at,
+      latest_incoming_message_at: c.latest_incoming_message_at,
+      latest_missed_call_at: c.latest_missed_call_at,
       last_read_at: c.last_read_at,
       members: await getMembers(db, c.id),
     })),
