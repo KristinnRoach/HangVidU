@@ -45,6 +45,7 @@ import type {
   WireMessage,
 } from '../../../../shared/conversation-channel/protocol';
 import {
+  classifyMessageActivity,
   isCallCompletedMetadata,
   isSystemMessageType,
 } from '../../../../shared/conversation-channel/protocol';
@@ -885,6 +886,7 @@ async function publishMessageActivity(
 
   try {
     const members = await getMembers(env.DB, conversationId);
+    const category = classifyMessageActivity(message.systemType);
     await Promise.all(
       members
         .filter((member) => member.user_id !== senderId)
@@ -892,7 +894,7 @@ async function publishMessageActivity(
           env.USER_MAILBOX.getByName(member.user_id).deliver({
             t: 'activity',
             conversationId,
-            senderId: message.systemType === 'call.completed' ? null : senderId,
+            category,
             sentAt: message.sentAt,
           }),
         ),

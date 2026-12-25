@@ -12,7 +12,7 @@ import {
   conversationPeers,
   ensureDirectConversationListed,
   markConversationRead,
-  recordConversationListMessage,
+  recordConversationActivity,
   refreshConversationListState,
   updateMemberLastReadAt,
   type Conversation,
@@ -54,9 +54,10 @@ import type {
   IncomingMessage,
   MessageRepository,
 } from './types.js';
-import type {
-  CallCompletedMetadata,
-  SystemMessageType,
+import {
+  classifyMessageActivity,
+  type CallCompletedMetadata,
+  type SystemMessageType,
 } from '../../../shared/conversation-channel/protocol';
 import type {
   ConversationId,
@@ -345,11 +346,8 @@ export async function recordSystemMessage(
       metadata,
     },
   );
-  recordConversationListMessage(
-    conversationId,
-    message.sentAt,
-    message.senderId,
-  );
+  // Call events are always recorded by the caller, so this is the user's own.
+  recordConversationActivity(conversationId, message.sentAt, 'silent');
 }
 
 function markSent(tempId: string, realId: string, sentAt: number) {
@@ -427,10 +425,13 @@ function startWatch(
         });
         // Keep the list row ordered for the open conversation; covers the
         // user's own send, which is never echoed over the mailbox.
-        recordConversationListMessage(
+        const systemType = latest.type === 'system' ? latest.systemType : null;
+        recordConversationActivity(
           conversationId,
           latest.sentAt,
-          latest.senderId,
+          latest.senderId === myUserId
+            ? 'silent'
+            : classifyMessageActivity(systemType),
         );
       }
     },
@@ -449,7 +450,11 @@ function startWatch(
     },
     (userId, lastReadAt) => {
       if (disposed || conversationId !== state.conversationId) return;
-      if (userId === myUserId) return; // only the peer's marker moves the checkmark
+      if (userId === myUserId) {
+        // Read on another of the user's devices: clear this one's badges too.
+        markConversationRead(conversationId, lastReadAt);
+        return;
+      }
       updateMemberLastReadAt(conversationId, userId, lastReadAt);
     },
   );

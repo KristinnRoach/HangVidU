@@ -5,8 +5,9 @@ export type ConversationListItem = {
   kind: 'direct' | 'group';
   title: string | null;
   members: ConversationMember[];
-  latestSentAt: number;
-  latestSenderId: string | null;
+  latestActivityAt: number;
+  latestIncomingMessageAt: number;
+  latestMissedCallAt: number;
 };
 
 export type ConversationListRow = Conversation & {
@@ -21,8 +22,9 @@ export function toConversationListItem(
     kind: row.kind,
     title: row.title ?? null,
     members: row.members,
-    latestSentAt: row.latest_sent_at ?? row.updated_at,
-    latestSenderId: row.latest_sender_id ?? null,
+    latestActivityAt: row.latest_activity_at ?? row.updated_at,
+    latestIncomingMessageAt: row.latest_incoming_message_at ?? 0,
+    latestMissedCallAt: row.latest_missed_call_at ?? 0,
   };
 }
 

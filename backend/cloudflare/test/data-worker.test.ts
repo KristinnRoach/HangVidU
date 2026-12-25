@@ -583,31 +583,58 @@ describe('system messages', () => {
     },
   );
 
-  it('persists completed-call metadata', async () => {
+  it('persists completed-call metadata and fans silent mailbox activity', async () => {
     const conversationId = await resolveOrCreateDirect(
       env.DB,
       'user-a',
       'user-b',
       1000,
     );
-    const token = await signToken(validClaims('user-a'));
+    const callerToken = await signToken(validClaims('user-a'));
+    const calleeToken = await signToken(validClaims('user-b'));
+    const calleeMailbox = await connectMailbox(calleeToken);
 
-    const response = await jsonPost(
-      `/conversations/${conversationId}/call-events`,
-      token,
-      {
-        messageId: 'completed-1',
+    try {
+      const completedActivity = calleeMailbox.next();
+      const completed = await jsonPost(
+        `/conversations/${conversationId}/call-events`,
+        callerToken,
+        {
+          messageId: 'completed-1',
+          systemType: 'call.completed',
+          metadata: { audioOnly: true, durationSeconds: 83 },
+        },
+      );
+      expect(completed.status).toBe(200);
+      const completedWire = (await completed.json()).message;
+      expect(completedWire).toMatchObject({
+        kind: 'system',
         systemType: 'call.completed',
-        metadata: { audioOnly: true, durationSeconds: 83 },
-      },
-    );
+        systemMetadata: { audioOnly: true, durationSeconds: 83 },
+      });
+      expect(await completedActivity).toEqual({
+        t: 'activity',
+        conversationId,
+        category: 'silent',
+        sentAt: completedWire.sentAt,
+      });
 
-    expect(response.status).toBe(200);
-    expect((await response.json()).message).toMatchObject({
-      kind: 'system',
-      systemType: 'call.completed',
-      systemMetadata: { audioOnly: true, durationSeconds: 83 },
-    });
+      const missedActivity = calleeMailbox.next();
+      const missed = await jsonPost(
+        `/conversations/${conversationId}/call-events`,
+        callerToken,
+        { messageId: 'missed-1', systemType: 'call.unanswered' },
+      );
+      expect(missed.status).toBe(200);
+      expect(await missedActivity).toEqual({
+        t: 'activity',
+        conversationId,
+        category: 'missed_call',
+        sentAt: (await missed.json()).message.sentAt,
+      });
+    } finally {
+      calleeMailbox.close();
+    }
   });
 
   it('rejects unknown system message types', async () => {

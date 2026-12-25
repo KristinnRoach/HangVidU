@@ -15,6 +15,8 @@
  * recipient field.
  */
 
+import type { ConversationActivityCategory } from '../conversation-channel/protocol';
+
 export interface MailboxInvite {
   callInviteId: string;
   roomId: string;
@@ -56,12 +58,12 @@ export type MailboxEnvelope =
   | { t: 'response'; response: MailboxResponse }
   | { t: 'cancel'; callInviteId: string; roomId: string; by: string }
   | { t: 'handled'; callInviteId: string; roomId: string; by: string }
-  // Fire-and-forget "a message landed in one of your conversations" ping, fanned
+  // Fire-and-forget "an event landed in one of your conversations" ping, fanned
   // to every member except the sender. Not persisted (no resurface on reconnect).
   | {
       t: 'activity';
       conversationId: string;
-      senderId: string | null;
+      category: ConversationActivityCategory;
       sentAt: number;
     }
   // Fire-and-forget "someone sent you a contact request" nudge. Not persisted —
@@ -110,7 +112,9 @@ export function isMailboxEnvelope(value: unknown): value is MailboxEnvelope {
   if (e.t === 'activity') {
     return (
       typeof e.conversationId === 'string' &&
-      (typeof e.senderId === 'string' || e.senderId === null) &&
+      (e.category === 'message' ||
+        e.category === 'missed_call' ||
+        e.category === 'silent') &&
       typeof e.sentAt === 'number'
     );
   }

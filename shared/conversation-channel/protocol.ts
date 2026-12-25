@@ -51,6 +51,23 @@ export const SYSTEM_MESSAGE_TYPES = [
 ] as const;
 export type SystemMessageType = (typeof SYSTEM_MESSAGE_TYPES)[number];
 
+export const MISSED_CALL_SYSTEM_TYPES: readonly SystemMessageType[] = [
+  'call.unanswered',
+  'call.busy',
+];
+
+export type ConversationActivityCategory = 'message' | 'missed_call' | 'silent';
+
+/** Only system messages have a `systemType`; those not listed as missed calls are silent. */
+export function classifyMessageActivity(
+  systemType: SystemMessageType | null | undefined,
+): ConversationActivityCategory {
+  if (!systemType) return 'message';
+  return MISSED_CALL_SYSTEM_TYPES.includes(systemType)
+    ? 'missed_call'
+    : 'silent';
+}
+
 export interface CallCompletedMetadata {
   audioOnly: boolean;
   durationSeconds: number;

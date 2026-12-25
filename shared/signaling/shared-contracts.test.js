@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vite-plus/test';
+import { classifyMessageActivity } from '../../shared/conversation-channel/protocol';
 import { isMailboxEnvelope } from '../../shared/user-mailbox/protocol';
 import { isClientMessage } from '../../shared/signaling/protocol';
 import { convertToEnglishLetters } from '../../shared/utils/transliteration';
@@ -16,6 +17,33 @@ describe('shared contracts', () => {
         fromId: 'alice',
         fromName: 42,
         createdAt: 1,
+      }),
+    ).toBe(false);
+  });
+
+  it('classifies messages and call events with silent default', () => {
+    expect(classifyMessageActivity(null)).toBe('message');
+    expect(classifyMessageActivity('call.unanswered')).toBe('missed_call');
+    expect(classifyMessageActivity('call.busy')).toBe('missed_call');
+    expect(classifyMessageActivity('call.completed')).toBe('silent');
+    expect(classifyMessageActivity('call.declined')).toBe('silent');
+  });
+
+  it('validates mailbox activity envelopes by category', () => {
+    expect(
+      isMailboxEnvelope({
+        t: 'activity',
+        conversationId: 'c1',
+        category: 'missed_call',
+        sentAt: 1000,
+      }),
+    ).toBe(true);
+    expect(
+      isMailboxEnvelope({
+        t: 'activity',
+        conversationId: 'c1',
+        category: 'other',
+        sentAt: 1000,
       }),
     ).toBe(false);
   });

@@ -6,7 +6,7 @@ const mocks = vi.hoisted(() => ({
   getLoggedInUserProfile: vi.fn(),
   createMessageSyncRepository: vi.fn(),
   markConversationRead: vi.fn(),
-  recordConversationListMessage: vi.fn(),
+  recordConversationActivity: vi.fn(),
   ensureDirectConversationListed: vi.fn(),
   refreshConversationListState: vi.fn(),
   updateMemberLastReadAt: vi.fn(),
@@ -32,7 +32,7 @@ vi.mock('../user-profile-store', () => ({
 }));
 vi.mock('./conversation-list-state', () => ({
   markConversationRead: mocks.markConversationRead,
-  recordConversationListMessage: mocks.recordConversationListMessage,
+  recordConversationActivity: mocks.recordConversationActivity,
   ensureDirectConversationListed: mocks.ensureDirectConversationListed,
   refreshConversationListState: mocks.refreshConversationListState,
   updateMemberLastReadAt: mocks.updateMemberLastReadAt,
@@ -129,8 +129,9 @@ describe('conversation-store', () => {
             members: [
               { user_id: 'contact-1', display_name: null, joined_at: 0 },
             ],
-            latestSentAt: 0,
-            latestSenderId: null,
+            latestActivityAt: 0,
+            latestIncomingMessageAt: 0,
+            latestMissedCallAt: 0,
           },
         ],
       ]),
@@ -275,17 +276,79 @@ describe('conversation-store', () => {
     });
   });
 
-  it('records DM activity for the latest watcher message', async () => {
+  it('records classified activity for the latest watcher message', async () => {
     const store = await import('./conversation-store.js');
     await store.openDirectConversation('contact-1');
 
     watch.emit([envelope({ messageId: 'msg-1', sentAt: 5 })]);
-
-    expect(mocks.recordConversationListMessage).toHaveBeenCalledWith(
+    expect(mocks.recordConversationActivity).toHaveBeenLastCalledWith(
       'conversation-1',
       5,
-      'user-a',
+      'message',
     );
+
+    watch.emit([
+      envelope({
+        messageId: 'own-1',
+        senderId: 'me',
+        sentAt: 6,
+      }),
+    ]);
+    expect(mocks.recordConversationActivity).toHaveBeenLastCalledWith(
+      'conversation-1',
+      6,
+      'silent',
+    );
+
+    watch.emit([
+      envelope({
+        messageId: 'sys-missed',
+        sentAt: 7,
+        payload: {
+          type: 'system',
+          systemType: 'call.unanswered',
+          callerUId: 'user-a',
+        },
+      }),
+    ]);
+    expect(mocks.recordConversationActivity).toHaveBeenLastCalledWith(
+      'conversation-1',
+      7,
+      'missed_call',
+    );
+
+    watch.emit([
+      envelope({
+        messageId: 'sys-completed',
+        sentAt: 8,
+        payload: {
+          type: 'system',
+          systemType: 'call.completed',
+          callerUId: 'user-a',
+          audioOnly: true,
+          durationSeconds: 42,
+        },
+      }),
+    ]);
+    expect(mocks.recordConversationActivity).toHaveBeenLastCalledWith(
+      'conversation-1',
+      8,
+      'silent',
+    );
+  });
+
+  it("applies the user's read marker from another device", async () => {
+    const store = await import('./conversation-store.js');
+    await store.openDirectConversation('contact-1', { displayUI: false });
+    const onRead = repo.watchRecentMessages.mock.calls[0][3];
+
+    onRead('me', 9);
+
+    expect(mocks.markConversationRead).toHaveBeenCalledWith(
+      'conversation-1',
+      9,
+    );
+    expect(mocks.updateMemberLastReadAt).not.toHaveBeenCalled();
   });
 
   it('evicts old displayed messages as watcher windows advance instead of accumulating history', async () => {
