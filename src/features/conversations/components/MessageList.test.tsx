@@ -12,6 +12,7 @@ import { FileAttachment, MessageList } from './MessageList';
 
 const mocks = vi.hoisted(() => ({
   createConversationFileObjectUrl: vi.fn(),
+  calls: vi.fn((): object[] => []),
 }));
 
 vi.mock('@stores/files-store', () => ({
@@ -22,6 +23,7 @@ vi.mock('@stores/conversation/conversation-store', () => ({
     conversationId: 'c1',
     myUserId: 'me',
     messages: [
+      ...mocks.calls(),
       {
         id: 'm1',
         type: 'user',
@@ -38,6 +40,15 @@ vi.mock('@stores/conversation/conversation-store', () => ({
     kind: 'direct',
     members: [{ user_id: 'peer', display_name: 'Peer', last_read_at: 2000 }],
   }),
+}));
+const [roomState, setRoomState] = createSignal('idle');
+vi.mock('@shared/p2p-context.js', () => ({
+  useP2PContext: () => ({ state: roomState }),
+}));
+vi.mock('@features/call', () => ({
+  StartCallButton: (props: { calleeId: string }) => (
+    <button>{props.calleeId}</button>
+  ),
 }));
 const [ownProfile, setOwnProfile] = createSignal<{
   shareReadReceipts: boolean;
@@ -76,6 +87,35 @@ describe('MessageList read checkmark', () => {
 
     setOwnProfile({ shareReadReceipts: false });
     expect(checkmark()).toBeNull();
+  });
+});
+
+describe('MessageList missed calls', () => {
+  afterEach(() => {
+    cleanup();
+    mocks.calls.mockReset();
+    setRoomState('idle');
+  });
+
+  it('offers callbacks only for incoming busy calls and only outside a call', () => {
+    mocks.calls.mockReturnValue(
+      ['me', 'peer'].map((callerUId, id) => ({
+        id: String(id),
+        type: 'system',
+        systemType: 'call.busy',
+        senderId: callerUId,
+        callerUId,
+        sentAt: id,
+      })),
+    );
+    setRoomState('joined');
+    render(() => <MessageList />);
+    expect(screen.getByText('conversation.call_busy_named')).toBeTruthy();
+    expect(screen.queryByText('notification.missed.call_back')).toBeNull();
+
+    setRoomState('idle');
+    expect(screen.getAllByRole('button', { name: 'peer' })).toHaveLength(2);
+    expect(screen.queryByRole('button', { name: 'me' })).toBeNull();
   });
 });
 
