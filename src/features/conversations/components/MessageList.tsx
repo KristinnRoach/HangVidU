@@ -48,6 +48,7 @@ import {
 } from '../utils/format-timestamp.js';
 
 import { StartCallButton } from '@features/call';
+import { classifyMessageActivity } from '../../../../shared/conversation-channel/protocol';
 
 import styles from './ConversationPanel.module.css';
 
@@ -290,9 +291,17 @@ function SystemMessageRow(props: { message: SystemChatMessage }) {
         });
   };
 
+  // Only calls this user missed need attention; the rest are a quiet log.
+  const isMissedCall = () =>
+    props.message.callerUId !== state.myUserId &&
+    classifyMessageActivity(props.message.systemType) === 'missed_call';
+
   return (
-    <div class={styles.systemMessage} data-timestamp={props.message.sentAt}>
-      <span class={styles.systemMessageText}>{text()}</span>
+    <div
+      class={isMissedCall() ? styles.missedCall : styles.systemNote}
+      data-timestamp={props.message.sentAt}
+    >
+      <span>{text()}</span>
       <Show
         when={
           props.message.systemType === 'call.unanswered' &&
@@ -300,9 +309,7 @@ function SystemMessageRow(props: { message: SystemChatMessage }) {
         }
       >
         <div class={styles.callBackAction}>
-          <span class={styles.systemMessageText}>
-            {t('notification.missed.call_back')}
-          </span>
+          <span>{t('notification.missed.call_back')}</span>
           <StartCallButton
             calleeId={props.message.callerUId}
             calleeName={callerName()}
