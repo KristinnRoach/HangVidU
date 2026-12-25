@@ -330,6 +330,11 @@ describe('listConversations', () => {
     expect(aView.latest_activity_at).toBe(4000);
     expect(aView.latest_incoming_message_at).toBe(2000);
     expect(aView.latest_missed_call_at).toBeNull();
+
+    await markConversationRead(db, convoId, 'user-a', 2000);
+    const [readView] = await listConversations(db, 'user-a');
+    expect(readView.latest_activity_at).toBe(4000);
+    expect(readView.latest_incoming_message_at).toBeNull();
   });
 
   it('surfaces unanswered and busy calls as missed calls for the callee only', async () => {
@@ -362,6 +367,10 @@ describe('listConversations', () => {
     expect(calleeView.latest_activity_at).toBe(2500);
     expect(calleeView.latest_incoming_message_at).toBeNull();
     expect(calleeView.latest_missed_call_at).toBe(2500);
+
+    await markConversationRead(db, convoId, 'user-b', 2500);
+    const [readView] = await listConversations(db, 'user-b');
+    expect(readView.latest_missed_call_at).toBeNull();
   });
 
   it("surfaces the caller's own read marker, defaulting to 0", async () => {

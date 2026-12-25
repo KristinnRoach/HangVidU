@@ -1053,8 +1053,10 @@ export async function listConversations(
   // Separate recency (sort) from incoming attention timestamps so silent call
   // events (completed, declined) never trigger badges or mask older unread
   // messages. last_read_at is the caller's own read marker (ignores
-  // share_read_receipts). ponytail: per-conversation correlated subqueries —
-  // fine at current scale; fold into a grouped join if the list grows large.
+  // share_read_receipts); it also bounds the attention lookups, so they are null
+  // once read and never scan the whole history. ponytail: per-conversation
+  // correlated subqueries — fine at current scale; fold into a grouped join if
+  // the list grows large.
   const missedCallPlaceholders = MISSED_CALL_SYSTEM_TYPES.map(() => '?').join(
     ', ',
   );
@@ -1069,12 +1071,14 @@ export async function listConversations(
                 WHERE msg.conversation_id = c.id
                   AND msg.kind IN ('text', 'file')
                   AND msg.sender_id <> ?
+                  AND msg.created_at > m.last_read_at
                 ORDER BY msg.created_at DESC, msg.id DESC LIMIT 1) AS latest_incoming_message_at,
               (SELECT msg.created_at FROM messages msg
                 WHERE msg.conversation_id = c.id
                   AND msg.kind = 'system'
                   AND msg.system_type IN (${missedCallPlaceholders})
                   AND msg.sender_id <> ?
+                  AND msg.created_at > m.last_read_at
                 ORDER BY msg.created_at DESC, msg.id DESC LIMIT 1) AS latest_missed_call_at
        FROM conversations c
        JOIN conversation_members m
