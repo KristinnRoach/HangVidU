@@ -68,51 +68,14 @@ describe('markConversationRead', () => {
       ]),
     });
 
-    recordConversationActivity('conversation-1', {
-      sentAt: 2000,
-      category: 'message',
-      isOwn: true,
-    });
-    recordConversationActivity('conversation-1', {
-      sentAt: 1500,
-      category: 'missed_call',
-      isOwn: false,
-    });
+    recordConversationActivity('conversation-1', 2000, 'silent');
+    recordConversationActivity('conversation-1', 1500, 'missed_call');
     await refreshConversationListState();
 
     expect(conversationListState().get('conversation-1')).toMatchObject({
       latestActivityAt: 2000,
       latestIncomingMessageAt: 1000,
       latestMissedCallAt: 1500,
-    });
-  });
-
-  it('tracks silent, message, and missed-call activity independently', () => {
-    recordConversationActivity('conversation-1', {
-      sentAt: 1000,
-      category: 'message',
-      isOwn: false,
-    });
-    recordConversationActivity('conversation-1', {
-      sentAt: 2000,
-      category: 'silent',
-      isOwn: false,
-    });
-    recordConversationActivity('conversation-1', {
-      sentAt: 2500,
-      category: 'missed_call',
-      isOwn: true,
-    });
-    recordConversationActivity('conversation-1', {
-      sentAt: 3000,
-      category: 'missed_call',
-      isOwn: false,
-    });
-
-    expect(conversationListState().get('conversation-1')).toMatchObject({
-      latestActivityAt: 3000,
-      latestIncomingMessageAt: 1000,
-      latestMissedCallAt: 3000,
     });
   });
 
@@ -239,11 +202,7 @@ describe('markConversationRead', () => {
 
     // Live broadcast + a local send, both newer than the next snapshot.
     updateMemberLastReadAt('dm-1', 'peer', 900);
-    recordConversationActivity('dm-1', {
-      sentAt: 2000,
-      category: 'message',
-      isOwn: true,
-    });
+    recordConversationActivity('dm-1', 2000, 'silent');
 
     vi.mocked(getConversationsClient).mockReturnValue({
       list: vi.fn().mockResolvedValue([row(100, 1000)]),

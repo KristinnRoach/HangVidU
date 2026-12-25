@@ -22,15 +22,11 @@ describe('shared contracts', () => {
   });
 
   it('classifies messages and call events with silent default', () => {
-    expect(classifyMessageActivity('text')).toBe('message');
-    expect(classifyMessageActivity('file')).toBe('message');
-    expect(classifyMessageActivity('system', 'call.unanswered')).toBe(
-      'missed_call',
-    );
-    expect(classifyMessageActivity('system', 'call.busy')).toBe('missed_call');
-    expect(classifyMessageActivity('system', 'call.completed')).toBe('silent');
-    expect(classifyMessageActivity('system', 'call.declined')).toBe('silent');
-    expect(classifyMessageActivity('system', null)).toBe('silent');
+    expect(classifyMessageActivity(null)).toBe('message');
+    expect(classifyMessageActivity('call.unanswered')).toBe('missed_call');
+    expect(classifyMessageActivity('call.busy')).toBe('missed_call');
+    expect(classifyMessageActivity('call.completed')).toBe('silent');
+    expect(classifyMessageActivity('call.declined')).toBe('silent');
   });
 
   it('validates mailbox activity envelopes by category', () => {
@@ -47,14 +43,6 @@ describe('shared contracts', () => {
         t: 'activity',
         conversationId: 'c1',
         category: 'other',
-        sentAt: 1000,
-      }),
-    ).toBe(false);
-    expect(
-      isMailboxEnvelope({
-        t: 'activity',
-        conversationId: 'c1',
-        senderId: 'alice',
         sentAt: 1000,
       }),
     ).toBe(false);

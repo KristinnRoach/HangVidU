@@ -1064,28 +1064,25 @@ export async function listConversations(
     .prepare(
       `SELECT c.*,
               m.last_read_at AS last_read_at,
-              (SELECT msg.created_at FROM messages msg
-                WHERE msg.conversation_id = c.id
-                ORDER BY msg.created_at DESC, msg.id DESC LIMIT 1) AS latest_activity_at,
-              (SELECT msg.created_at FROM messages msg
+              (SELECT MAX(msg.created_at) FROM messages msg
+                WHERE msg.conversation_id = c.id) AS latest_activity_at,
+              (SELECT MAX(msg.created_at) FROM messages msg
                 WHERE msg.conversation_id = c.id
                   AND msg.kind IN ('text', 'file')
-                  AND msg.sender_id <> ?
-                  AND msg.created_at > m.last_read_at
-                ORDER BY msg.created_at DESC, msg.id DESC LIMIT 1) AS latest_incoming_message_at,
-              (SELECT msg.created_at FROM messages msg
+                  AND msg.sender_id <> m.user_id
+                  AND msg.created_at > m.last_read_at) AS latest_incoming_message_at,
+              (SELECT MAX(msg.created_at) FROM messages msg
                 WHERE msg.conversation_id = c.id
                   AND msg.kind = 'system'
                   AND msg.system_type IN (${missedCallPlaceholders})
-                  AND msg.sender_id <> ?
-                  AND msg.created_at > m.last_read_at
-                ORDER BY msg.created_at DESC, msg.id DESC LIMIT 1) AS latest_missed_call_at
+                  AND msg.sender_id <> m.user_id
+                  AND msg.created_at > m.last_read_at) AS latest_missed_call_at
        FROM conversations c
        JOIN conversation_members m
          ON m.conversation_id = c.id AND m.user_id = ?
        ORDER BY c.updated_at DESC`,
     )
-    .bind(userId, ...MISSED_CALL_SYSTEM_TYPES, userId, userId)
+    .bind(...MISSED_CALL_SYSTEM_TYPES, userId)
     .all<
       ConversationRow & {
         latest_activity_at: number | null;

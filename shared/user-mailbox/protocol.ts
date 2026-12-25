@@ -15,10 +15,7 @@
  * recipient field.
  */
 
-import {
-  isConversationActivityCategory,
-  type ConversationActivityCategory,
-} from '../conversation-channel/protocol';
+import type { ConversationActivityCategory } from '../conversation-channel/protocol';
 
 export interface MailboxInvite {
   callInviteId: string;
@@ -115,7 +112,9 @@ export function isMailboxEnvelope(value: unknown): value is MailboxEnvelope {
   if (e.t === 'activity') {
     return (
       typeof e.conversationId === 'string' &&
-      isConversationActivityCategory(e.category) &&
+      (e.category === 'message' ||
+        e.category === 'missed_call' ||
+        e.category === 'silent') &&
       typeof e.sentAt === 'number'
     );
   }

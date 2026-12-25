@@ -283,25 +283,21 @@ describe('conversation-store', () => {
     watch.emit([envelope({ messageId: 'msg-1', sentAt: 5 })]);
     expect(mocks.recordConversationActivity).toHaveBeenLastCalledWith(
       'conversation-1',
-      { sentAt: 5, category: 'message', isOwn: false },
+      5,
+      'message',
     );
 
     watch.emit([
       envelope({
-        messageId: 'sys-completed',
+        messageId: 'own-1',
+        senderId: 'me',
         sentAt: 6,
-        payload: {
-          type: 'system',
-          systemType: 'call.completed',
-          callerUId: 'user-a',
-          audioOnly: true,
-          durationSeconds: 42,
-        },
       }),
     ]);
     expect(mocks.recordConversationActivity).toHaveBeenLastCalledWith(
       'conversation-1',
-      { sentAt: 6, category: 'silent', isOwn: false },
+      6,
+      'silent',
     );
 
     watch.emit([
@@ -317,8 +313,42 @@ describe('conversation-store', () => {
     ]);
     expect(mocks.recordConversationActivity).toHaveBeenLastCalledWith(
       'conversation-1',
-      { sentAt: 7, category: 'missed_call', isOwn: false },
+      7,
+      'missed_call',
     );
+
+    watch.emit([
+      envelope({
+        messageId: 'sys-completed',
+        sentAt: 8,
+        payload: {
+          type: 'system',
+          systemType: 'call.completed',
+          callerUId: 'user-a',
+          audioOnly: true,
+          durationSeconds: 42,
+        },
+      }),
+    ]);
+    expect(mocks.recordConversationActivity).toHaveBeenLastCalledWith(
+      'conversation-1',
+      8,
+      'silent',
+    );
+  });
+
+  it("applies the user's read marker from another device", async () => {
+    const store = await import('./conversation-store.js');
+    await store.openDirectConversation('contact-1', { displayUI: false });
+    const onRead = repo.watchRecentMessages.mock.calls[0][3];
+
+    onRead('me', 9);
+
+    expect(mocks.markConversationRead).toHaveBeenCalledWith(
+      'conversation-1',
+      9,
+    );
+    expect(mocks.updateMemberLastReadAt).not.toHaveBeenCalled();
   });
 
   it('evicts old displayed messages as watcher windows advance instead of accumulating history', async () => {

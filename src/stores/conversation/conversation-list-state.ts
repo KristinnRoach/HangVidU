@@ -141,55 +141,47 @@ export function updateMemberLastReadAt(
   });
 }
 
+/** The newer of each timestamp, so stale or partial updates never move one back. */
+function newestTimestamps(
+  a: Partial<Conversation> | undefined,
+  b: Partial<Conversation>,
+) {
+  const newest = (
+    key: 'latestActivityAt' | 'latestIncomingMessageAt' | 'latestMissedCallAt',
+  ) => Math.max(a?.[key] ?? 0, b[key] ?? 0);
+  return {
+    latestActivityAt: newest('latestActivityAt'),
+    latestIncomingMessageAt: newest('latestIncomingMessageAt'),
+    latestMissedCallAt: newest('latestMissedCallAt'),
+  };
+}
+
 function upsert(conversationId: string, next: Partial<Conversation>): void {
   setListState((prev) => {
     const cur = prev.get(conversationId);
-    const latestActivityAt = Math.max(
-      cur?.latestActivityAt ?? 0,
-      next.latestActivityAt ?? 0,
-    );
-    const latestIncomingMessageAt = Math.max(
-      cur?.latestIncomingMessageAt ?? 0,
-      next.latestIncomingMessageAt ?? 0,
-    );
-    const latestMissedCallAt = Math.max(
-      cur?.latestMissedCallAt ?? 0,
-      next.latestMissedCallAt ?? 0,
-    );
     return new Map(prev).set(conversationId, {
       conversationId,
       kind: 'kind' in next ? (next.kind ?? null) : (cur?.kind ?? null),
       title: 'title' in next ? (next.title ?? null) : (cur?.title ?? null),
       members: 'members' in next ? (next.members ?? []) : (cur?.members ?? []),
-      latestActivityAt,
-      latestIncomingMessageAt,
-      latestMissedCallAt,
+      ...newestTimestamps(cur, next),
     });
   });
 }
 
 /**
- * Record classified conversation activity. Covers both live mailbox pings and
- * the open conversation's stream (including the user's own sends, which are
- * never echoed over the mailbox).
+ * Record activity from mailbox pings and the open conversation's stream. The
+ * user's own events are `'silent'`: they reorder the list but need no attention.
  */
 export function recordConversationActivity(
   conversationId: string,
-  activity: {
-    sentAt: number;
-    category: ConversationActivityCategory;
-    isOwn: boolean;
-  },
+  sentAt: number,
+  category: ConversationActivityCategory,
 ): void {
   upsert(conversationId, {
-    latestActivityAt: activity.sentAt,
-    ...(activity.isOwn
-      ? {}
-      : activity.category === 'message'
-        ? { latestIncomingMessageAt: activity.sentAt }
-        : activity.category === 'missed_call'
-          ? { latestMissedCallAt: activity.sentAt }
-          : {}),
+    latestActivityAt: sentAt,
+    latestIncomingMessageAt: category === 'message' ? sentAt : 0,
+    latestMissedCallAt: category === 'missed_call' ? sentAt : 0,
   });
 }
 
@@ -208,16 +200,6 @@ export function ensureDirectConversationListed(
 
 function knownReadAt(members: ConversationMember[], userId: string): number {
   return members.find((member) => member.user_id === userId)?.last_read_at ?? 0;
-}
-
-function hasNewerReadMarker(
-  existing: Conversation,
-  fetched: Conversation,
-): boolean {
-  return fetched.members.some(
-    (member) =>
-      knownReadAt(existing.members, member.user_id) > member.last_read_at,
-  );
 }
 
 /** Seed members, keeping any read marker a live broadcast already moved past. */
@@ -267,30 +249,10 @@ export async function refreshConversationListState(): Promise<void> {
         // but two things the local row can hold are newer than the snapshot:
         // activity recorded in-tab since the request went out, and a read
         // marker a live broadcast advanced past what the query returned.
-        const latestActivityAt = Math.max(
-          existing.latestActivityAt,
-          fetched.latestActivityAt,
-        );
-        const latestIncomingMessageAt = Math.max(
-          existing.latestIncomingMessageAt,
-          fetched.latestIncomingMessageAt,
-        );
-        const latestMissedCallAt = Math.max(
-          existing.latestMissedCallAt,
-          fetched.latestMissedCallAt,
-        );
-        const hasNewerActivity =
-          latestActivityAt > fetched.latestActivityAt ||
-          latestIncomingMessageAt > fetched.latestIncomingMessageAt ||
-          latestMissedCallAt > fetched.latestMissedCallAt;
-        if (!hasNewerActivity && !hasNewerReadMarker(existing, fetched))
-          continue;
         map.set(rowKey, {
           ...fetched,
           members: mergeReadMarkers(existing.members, fetched.members),
-          latestActivityAt,
-          latestIncomingMessageAt,
-          latestMissedCallAt,
+          ...newestTimestamps(existing, fetched),
         });
       }
       return map;
@@ -348,12 +310,11 @@ export function startConversationListSync(): void {
       }
       if (envelope.t !== 'activity') return; // ignore call invites/responses
       const known = listState().has(envelope.conversationId);
-      // Mailbox activity is fanned to other members only, never the sender.
-      recordConversationActivity(envelope.conversationId, {
-        sentAt: envelope.sentAt,
-        category: envelope.category,
-        isOwn: false,
-      });
+      recordConversationActivity(
+        envelope.conversationId,
+        envelope.sentAt,
+        envelope.category,
+      );
       // A conversation created after the seed (new group, newly accepted
       // contact) arrives here without kind/title/members, and the list hides
       // kind-less entries — reseed once to fill them in.

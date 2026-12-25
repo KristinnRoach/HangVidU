@@ -4,7 +4,6 @@ import Button from '@components/Button';
 import { LoadBoundary } from '@components/LoadBoundary';
 import { Spinner } from '@components/Spinner';
 import { useI18n } from '@shared/i18n';
-import { getLoggedInUserId } from '@auth';
 import { connectivityLoadErrorKey } from '@stores/connectivity-store';
 import {
   conversationLabel,
@@ -31,7 +30,6 @@ type ConversationRow = {
 
 function createConversationRows() {
   return createMemo<ConversationRow[]>(() => {
-    const me = getLoggedInUserId();
     const listState = conversationListState();
 
     return [...listState.values()]
@@ -44,9 +42,8 @@ function createConversationRows() {
         const label = conversationLabel(conversation);
         const lastReadAt = getLastReadAt(conversation.conversationId);
         const hasUnreadMessage =
-          Boolean(me) && conversation.latestIncomingMessageAt > lastReadAt;
-        const hasMissedCall =
-          Boolean(me) && conversation.latestMissedCallAt > lastReadAt;
+          conversation.latestIncomingMessageAt > lastReadAt;
+        const hasMissedCall = conversation.latestMissedCallAt > lastReadAt;
 
         return [
           {

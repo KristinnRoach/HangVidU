@@ -886,7 +886,7 @@ async function publishMessageActivity(
 
   try {
     const members = await getMembers(env.DB, conversationId);
-    const category = classifyMessageActivity(message.kind, message.systemType);
+    const category = classifyMessageActivity(message.systemType);
     await Promise.all(
       members
         .filter((member) => member.user_id !== senderId)

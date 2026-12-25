@@ -619,20 +619,6 @@ describe('system messages', () => {
         sentAt: completedWire.sentAt,
       });
 
-      const declinedActivity = calleeMailbox.next();
-      const declined = await jsonPost(
-        `/conversations/${conversationId}/call-events`,
-        callerToken,
-        { messageId: 'declined-1', systemType: 'call.declined' },
-      );
-      expect(declined.status).toBe(200);
-      expect(await declinedActivity).toEqual({
-        t: 'activity',
-        conversationId,
-        category: 'silent',
-        sentAt: (await declined.json()).message.sentAt,
-      });
-
       const missedActivity = calleeMailbox.next();
       const missed = await jsonPost(
         `/conversations/${conversationId}/call-events`,

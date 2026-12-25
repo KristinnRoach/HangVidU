@@ -57,7 +57,6 @@ import type {
 import {
   classifyMessageActivity,
   type CallCompletedMetadata,
-  type ConversationActivityCategory,
   type SystemMessageType,
 } from '../../../shared/conversation-channel/protocol';
 import type {
@@ -333,14 +332,6 @@ function addOptimisticMessage(msg: ChatMessage) {
   setState('messages', (msgs) => recentLiveMessages([...msgs, msg]));
 }
 
-function classifyChatMessageActivity(
-  message: ChatMessage,
-): ConversationActivityCategory {
-  return message.type === 'system'
-    ? classifyMessageActivity('system', message.systemType)
-    : classifyMessageActivity(message.attachment ? 'file' : 'text');
-}
-
 export async function recordSystemMessage(
   conversationId: ConversationId,
   systemType: SystemMessageType,
@@ -355,11 +346,8 @@ export async function recordSystemMessage(
       metadata,
     },
   );
-  recordConversationActivity(conversationId, {
-    sentAt: message.sentAt,
-    category: classifyMessageActivity(message.kind, message.systemType),
-    isOwn: message.senderId === getLoggedInUserId(),
-  });
+  // Call events are always recorded by the caller, so this is the user's own.
+  recordConversationActivity(conversationId, message.sentAt, 'silent');
 }
 
 function markSent(tempId: string, realId: string, sentAt: number) {
@@ -437,11 +425,14 @@ function startWatch(
         });
         // Keep the list row ordered for the open conversation; covers the
         // user's own send, which is never echoed over the mailbox.
-        recordConversationActivity(conversationId, {
-          sentAt: latest.sentAt,
-          category: classifyChatMessageActivity(latest),
-          isOwn: latest.senderId === myUserId,
-        });
+        const systemType = latest.type === 'system' ? latest.systemType : null;
+        recordConversationActivity(
+          conversationId,
+          latest.sentAt,
+          latest.senderId === myUserId
+            ? 'silent'
+            : classifyMessageActivity(systemType),
+        );
       }
     },
     (error) => {
@@ -459,7 +450,11 @@ function startWatch(
     },
     (userId, lastReadAt) => {
       if (disposed || conversationId !== state.conversationId) return;
-      if (userId === myUserId) return; // only the peer's marker moves the checkmark
+      if (userId === myUserId) {
+        // Read on another of the user's devices: clear this one's badges too.
+        markConversationRead(conversationId, lastReadAt);
+        return;
+      }
       updateMemberLastReadAt(conversationId, userId, lastReadAt);
     },
   );
