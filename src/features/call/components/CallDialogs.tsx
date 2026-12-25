@@ -67,17 +67,6 @@ export function CallDialogs() {
           />
         )}
       </Match>
-      <Match
-        when={
-          handshake.inviteOutcome()?.result === 'busy' &&
-          !handshake.inviteOutcome()?.call.joinRoomId
-        }
-      >
-        <CallDialog
-          title={t('call.busy')}
-          ring={() => void ringtoneManager.playBusy()}
-        />
-      </Match>
       <Match when={inAppIncomingCall()}>
         {(call) => {
           const name = () => call().callerName || t('shared.unknown');
@@ -102,6 +91,28 @@ export function CallDialogs() {
             />
           );
         }}
+      </Match>
+      {/* Below the incoming call, so it can't hide the contact calling back. */}
+      <Match
+        when={
+          !handshake.inviteOutcome()?.call.joinRoomId &&
+          handshake.inviteOutcome()
+        }
+      >
+        {(outcome) => (
+          <CallDialog
+            title={
+              outcome().result === 'busy'
+                ? t('call.busy')
+                : t(`call.invite_${outcome().result}`, {
+                    name: outcome().call.calleeName || t('shared.contact'),
+                  })
+            }
+            ring={() => {
+              if (outcome().result === 'busy') void ringtoneManager.playBusy();
+            }}
+          />
+        )}
       </Match>
     </Switch>
   );
