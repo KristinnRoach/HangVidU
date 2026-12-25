@@ -295,6 +295,34 @@ describe('user-profile-store', () => {
     }
   });
 
+  it('updates a reactive reader that first ran while signed out', async () => {
+    const user = mocks.authState.user;
+    mocks.authState.isLoggedIn = false;
+    mocks.authState.user = null;
+    mocks.workerRequest.mockResolvedValue({
+      profile: { displayName: 'Alice', username: 'alice_1' },
+    });
+
+    // Imported after resetModules so it is the store's Solid instance.
+    const { createMemo, createRoot } = await import('solid-js');
+    const { getLoggedInUserProfile } = await import('./user-profile-store.js');
+    const { name, dispose } = createRoot((dispose) => ({
+      name: createMemo(() => getLoggedInUserProfile()?.displayName ?? null),
+      dispose,
+    }));
+    expect(name()).toBeNull();
+
+    mocks.authState.isLoggedIn = true;
+    mocks.authState.user = user;
+    mocks.listeners.get('evt:auth:state:changed')?.({
+      state: { isLoggedIn: true, user },
+    });
+    await flushAsync();
+
+    expect(name()).toBe('Alice');
+    dispose();
+  });
+
   it('invalidates and reloads the cached profile on a direct account switch', async () => {
     mocks.workerRequest.mockResolvedValue({
       profile: {

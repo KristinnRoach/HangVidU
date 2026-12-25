@@ -155,9 +155,10 @@ function currentAuthUid() {
 }
 
 export function getLoggedInUserProfile(): LoggedInUserProfile | null {
+  // Read before the uid check so callers that run while signed out still update.
+  const cached = loggedInUserProfile();
   const uid = currentAuthUid();
   if (!uid) return null;
-  const cached = loggedInUserProfile();
   if (cached && cached.uid === uid) return cached;
   // After a failure, wait for an explicit retry instead of reloading on every read.
   if (profileLoadFailedUid() !== uid) {
