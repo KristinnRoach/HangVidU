@@ -9,6 +9,7 @@ import {
 } from 'solid-js';
 import { Download } from 'lucide-solid';
 import { useI18n } from '@shared/i18n';
+import { useP2PContext } from '@shared/p2p-context.js';
 // eslint-disable-next-line no-unused-vars -- consumed by the Solid `use:reactions` directive
 import { reactions } from '@lib/reactions/solid/solid.js';
 import Button from '@components/Button';
@@ -48,6 +49,7 @@ import {
 } from '../utils/format-timestamp.js';
 
 import { StartCallButton } from '@features/call';
+import { classifyMessageActivity } from '../../../../shared/conversation-channel/protocol';
 
 import styles from './ConversationPanel.module.css';
 
@@ -263,10 +265,13 @@ export function MessageList() {
 function SystemMessageRow(props: { message: SystemChatMessage }) {
   const state = getConversationState();
   const { t } = useI18n();
-  const callerName = () =>
+  const p2p = useP2PContext();
+  const caller = () =>
     selectedConversation()?.members.find(
       (member) => member.user_id === props.message.senderId,
-    )?.display_name ?? t('conversation.unknown_caller');
+    );
+  const callerName = () =>
+    caller()?.display_name ?? t('conversation.unknown_caller');
   const text = () => {
     if (props.message.systemType === 'call.completed') {
       const label = props.message.audioOnly
@@ -281,28 +286,42 @@ function SystemMessageRow(props: { message: SystemChatMessage }) {
       props.message.systemType === 'call.busy' &&
       props.message.callerUId === state.myUserId
     ) {
-      return t('conversation.call_busy');
+      const conversation = selectedConversation();
+      const name =
+        conversation?.kind === 'direct' &&
+        firstName(
+          conversation.members.find(
+            (member) => member.user_id !== state.myUserId,
+          )?.display_name,
+        );
+      return name
+        ? t('conversation.call_busy_named', { name })
+        : t('conversation.call_busy');
     }
-    return props.message.callerUId === state.myUserId
-      ? t('conversation.call_unanswered_outgoing')
-      : t('conversation.call_unanswered_incoming', {
-          name: callerName().split(' ')[0] ?? '',
-        });
+    if (props.message.callerUId === state.myUserId) {
+      return t('conversation.call_unanswered_outgoing');
+    }
+    const name = firstName(caller()?.display_name);
+    return name
+      ? t('conversation.call_unanswered_incoming', { name })
+      : t('contact.missed_call');
   };
 
+  // Only calls this user missed need attention; the rest are a quiet log.
+  const isMissedCall = () =>
+    props.message.callerUId !== state.myUserId &&
+    classifyMessageActivity(props.message.systemType) === 'missed_call';
+
   return (
-    <div class={styles.systemMessage} data-timestamp={props.message.sentAt}>
-      <span class={styles.systemMessageText}>{text()}</span>
-      <Show
-        when={
-          props.message.systemType === 'call.unanswered' &&
-          props.message.callerUId !== state.myUserId
-        }
-      >
+    <div
+      class={isMissedCall() ? styles.missedCall : styles.systemNote}
+      data-timestamp={props.message.sentAt}
+    >
+      <span>{text()}</span>
+      {/* During a call, StartCallButton would invite the caller into the current room. */}
+      <Show when={isMissedCall() && p2p.state() === 'idle'}>
         <div class={styles.callBackAction}>
-          <span class={styles.systemMessageText}>
-            {t('notification.missed.call_back')}
-          </span>
+          <span>{t('notification.missed.call_back')}</span>
           <StartCallButton
             calleeId={props.message.callerUId}
             calleeName={callerName()}
@@ -317,6 +336,10 @@ function SystemMessageRow(props: { message: SystemChatMessage }) {
       </Show>
     </div>
   );
+}
+
+function firstName(displayName?: string | null): string | undefined {
+  return displayName?.trim().split(' ')[0];
 }
 
 function formatCallDuration(durationSeconds: number): string {
