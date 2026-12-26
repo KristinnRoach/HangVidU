@@ -46,18 +46,6 @@ function isQuietPushNonDelivery(response) {
   return response.payload?.delivered === false;
 }
 
-function buildCallNotificationTag(notificationId, roomId) {
-  if (notificationId) {
-    return `call_${notificationId}`;
-  }
-
-  if (roomId) {
-    return `call_${roomId}`;
-  }
-
-  return 'default';
-}
-
 function urlBase64ToUint8Array(base64String) {
   const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
   const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
@@ -72,7 +60,6 @@ export class PushNotifications {
     this.subscription = null;
     this.permissionCallbacks = new Set();
     this.notificationCallbacks = new Set();
-    this.activeNotifications = new Map();
     this.options = {
       enableCallNotifications: true,
       enableMessageNotifications: true,
@@ -288,7 +275,6 @@ export class PushNotifications {
 
     this.subscription = null;
     this.isEnabled = false;
-    this.activeNotifications.clear();
     this.notifyPermissionCallbacks('disabled');
     if (import.meta.env.DEV) {
       console.log('[Push Notifications] Notifications disabled');
@@ -359,15 +345,6 @@ export class PushNotifications {
         };
       }
 
-      this.trackNotification(
-        buildCallNotificationTag(payload.notificationId, payload.roomId),
-        {
-          type: 'incoming_call',
-          roomId: payload.roomId,
-          notificationId: payload.notificationId,
-          targetUserId,
-        },
-      );
       return {
         ok: true,
         status: response.status,
@@ -393,8 +370,8 @@ export class PushNotifications {
   }
 
   /**
-   * Stops this user's own Android Ringer devices ringing after the call was
-   * answered or declined here. The backend sends it over FCM only.
+   * Tells this user's other devices that the call was answered or declined
+   * here, so they stop ringing and replace their incoming-call notification.
    */
   async sendCallHandled({ call, response }) {
     if (!this.options.enableCallNotifications) {
@@ -404,11 +381,14 @@ export class PushNotifications {
     try {
       const result = await callCloudFunction('sendCallNotification', {
         targetUserId: call.calleeId,
+        excludeEndpoint: this.subscription?.endpoint,
         callData: {
           type: response === 'accepted' ? 'call_answered' : 'call_declined',
           callInviteId: call.callInviteId,
           roomId: call.roomId,
           callerId: call.callerId,
+          callerName: this.options.privacyMode ? 'Someone' : call.callerName,
+          notificationId: call.callInviteId,
         },
       });
       return { ok: true, status: result.status, body: result.payload };
@@ -420,8 +400,8 @@ export class PushNotifications {
 
   /**
    * Sends the missed-call follow-up for an existing call attempt.
-   * Reuses the tracked notification identity when available so the
-   * missed-call notification can replace the ringing notification.
+   * Shares the invite's notification id, so it replaces the ringing
+   * notification.
    */
   async sendMissedCall(callData) {
     const { targetUserId, ...notificationData } = callData || {};
@@ -462,15 +442,6 @@ export class PushNotifications {
         };
       }
 
-      this.trackNotification(
-        buildCallNotificationTag(payload.notificationId, payload.roomId),
-        {
-          type: 'missed_call',
-          roomId: payload.roomId,
-          notificationId: payload.notificationId,
-          targetUserId,
-        },
-      );
       return {
         ok: true,
         status: response.status,
@@ -551,7 +522,6 @@ export class PushNotifications {
           notification?.data?.roomId === roomId,
       )
       .forEach((notification) => notification.close());
-    this.activeNotifications.delete(`call_${roomId}`);
   }
 
   /**
@@ -559,13 +529,9 @@ export class PushNotifications {
    */
   async dismissAllNotifications() {
     const registration = await navigator.serviceWorker?.getRegistration();
-    if (!registration) {
-      this.activeNotifications.clear();
-      return;
-    }
+    if (!registration) return;
     const notifications = await registration.getNotifications();
     notifications.forEach((notification) => notification.close());
-    this.activeNotifications.clear();
   }
 
   /**
@@ -574,23 +540,6 @@ export class PushNotifications {
   async dismissMessageNotifications(senderId) {
     if (!senderId) return;
     await this.closeNotificationsByTag(`message_${senderId}`);
-  }
-
-  /**
-   * Removes locally tracked notification metadata after it becomes stale.
-   */
-  async cleanupOldNotifications() {
-    const now = Date.now();
-    const maxAge = 24 * 60 * 60 * 1000;
-    const toRemove = [];
-
-    for (const [tag, data] of this.activeNotifications) {
-      if (now - data.timestamp > maxAge) {
-        toRemove.push(tag);
-      }
-    }
-
-    await Promise.all(toRemove.map((tag) => this.closeNotificationsByTag(tag)));
   }
 
   handleForegroundMessage(payload) {
@@ -683,7 +632,6 @@ export class PushNotifications {
       type: rawType = 'incoming_call',
     } = callData;
     const type = resolveCallNotificationType(rawType);
-    const trackedNotificationId = this.getTrackedCallNotificationId(roomId);
 
     let callerLabel = callerName || callerId || 'Unknown caller';
 
@@ -697,12 +645,8 @@ export class PushNotifications {
       roomId,
       callerId,
       callerName: callerLabel,
-      notificationId:
-        callData.notificationId ||
-        trackedNotificationId ||
-        `${roomId || 'call'}-${Date.now()}-${Math.random()
-          .toString(36)
-          .slice(2, 8)}`,
+      // Every push about one call shares this id, so later ones replace the ring.
+      notificationId: callInviteId,
       type,
     };
   }
@@ -767,7 +711,6 @@ export class PushNotifications {
     const registration = await this.getServiceWorkerRegistration();
     const notifications = await registration.getNotifications({ tag });
     notifications.forEach((notification) => notification.close());
-    this.activeNotifications.delete(tag);
   }
 
   async getServiceWorkerRegistration() {
@@ -781,27 +724,6 @@ export class PushNotifications {
     }
 
     return registration;
-  }
-
-  trackNotification(tag, data) {
-    this.activeNotifications.set(tag, {
-      ...data,
-      timestamp: Date.now(),
-    });
-  }
-
-  getTrackedCallNotificationId(roomId) {
-    if (!roomId) {
-      return null;
-    }
-
-    for (const data of this.activeNotifications.values()) {
-      if (data?.roomId === roomId && data?.notificationId) {
-        return data.notificationId;
-      }
-    }
-
-    return null;
   }
 
   notifyPermissionCallbacks(state) {
