@@ -108,4 +108,20 @@ describe('Dialog', () => {
     expect(document.body.style.pointerEvents).not.toBe('none');
     opener.remove();
   });
+
+  it('keeps the header outside the scrollable body container', async () => {
+    render(() => (
+      <Dialog open onOpenChange={() => {}} title='Long dialog'>
+        <p>Body content</p>
+      </Dialog>
+    ));
+
+    const dialog = await screen.findByRole('dialog');
+    const closeButton = screen.getByLabelText('shared.close');
+    const body = screen.getByText('Body content').parentElement!;
+
+    expect(dialog.className).toContain('overflow-hidden');
+    expect(body.className).toContain('overflow-y-auto');
+    expect(body.contains(closeButton)).toBe(false);
+  });
 });

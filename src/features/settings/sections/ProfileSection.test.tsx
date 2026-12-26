@@ -47,7 +47,7 @@ vi.mock('@stores/user-profile-store', () => ({
   setShareReadReceipts: (value: boolean) => mocks.setShareReadReceipts(value),
 }));
 
-import { ProfileSection } from './ProfileSection';
+import { AccountOverview, ProfileSection } from './ProfileSection';
 
 function seedProfile(overrides: Partial<LoggedInUserProfile> = {}) {
   setProfile({
@@ -210,7 +210,11 @@ describe('ProfileSection', () => {
       setProfile({ ...profile()!, discoverable: next });
     });
 
-    render(() => <ProfileSection />);
+    const onEditProfile = vi.fn();
+    render(() => <AccountOverview onEditProfile={onEditProfile} />);
+    fireEvent.click(screen.getByRole('button', { name: /Alice/ }));
+    expect(onEditProfile).toHaveBeenCalledTimes(1);
+
     const checkbox = screen.getByRole('checkbox', {
       name: 'Let others find me',
     }) as HTMLInputElement;
@@ -244,7 +248,7 @@ describe('ProfileSection', () => {
       setProfile({ ...profile()!, shareReadReceipts: next });
     });
 
-    render(() => <ProfileSection />);
+    render(() => <AccountOverview onEditProfile={() => {}} />);
     const checkbox = screen.getByRole('checkbox', {
       name: 'Share read receipts',
       description:

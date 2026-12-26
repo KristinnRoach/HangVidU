@@ -58,14 +58,21 @@ describe('SettingsButton', () => {
   });
   afterEach(cleanup);
 
-  it('changes and persists the language from the settings dialog and hides Profile for guests', async () => {
+  it('changes and persists the language from the settings dialog and hides Account for guests', async () => {
     render(() => <SettingsButton />);
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
 
     const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+    await waitFor(() =>
+      expect(dialog.contains(document.activeElement)).toBe(true),
+    );
+    expect(screen.queryByRole('region', { name: 'Account' })).toBeNull();
+    const languageRow = screen.getByRole('button', { name: /Language/ });
+    expect(dialog.contains(languageRow)).toBe(true);
+
+    fireEvent.click(languageRow);
     const group = screen.getByRole('group', { name: 'Language' });
     expect(dialog.contains(group)).toBe(true);
-    expect(screen.queryByRole('region', { name: 'Profile' })).toBeNull();
     expect(screen.getByRole('radio', { name: 'English' })).toHaveProperty(
       'checked',
       true,
@@ -81,6 +88,13 @@ describe('SettingsButton', () => {
       true,
     );
 
+    fireEvent.click(screen.getByRole('button', { name: 'Til baka' }));
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: /Tungumál/ }),
+      ),
+    );
+
     fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     await waitFor(() =>
@@ -90,7 +104,7 @@ describe('SettingsButton', () => {
     );
   });
 
-  it('shows the Profile section when signed in', async () => {
+  it('shows Account overview when signed in and drills into Profile', async () => {
     setIsLoggedIn(true);
     setUser({ uid: 'u1' });
     setProfile({
@@ -107,10 +121,33 @@ describe('SettingsButton', () => {
     render(() => <SettingsButton />);
     fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
 
-    await screen.findByRole('dialog', { name: 'Settings' });
+    const dialog = await screen.findByRole('dialog', { name: 'Settings' });
+    await waitFor(() =>
+      expect(dialog.contains(document.activeElement)).toBe(true),
+    );
+    expect(screen.getByRole('region', { name: 'Account' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'This device' })).toBeTruthy();
+    expect(
+      screen.getByRole('checkbox', { name: 'Let others find me' }),
+    ).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: /Alice/ }));
     expect(screen.getByRole('region', { name: 'Profile' })).toBeTruthy();
     expect(
       (screen.getByLabelText('Display name') as HTMLInputElement).value,
     ).toBe('Alice');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Back' }),
+      ),
+    );
+
+    // Logging out while in Profile exits the signed-in sub-view cleanly.
+    setIsLoggedIn(false);
+    setUser(null);
+    await waitFor(() =>
+      expect(screen.queryByRole('region', { name: 'Profile' })).toBeNull(),
+    );
+    expect(screen.getByRole('button', { name: /Language/ })).toBeTruthy();
   });
 });

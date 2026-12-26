@@ -11,11 +11,19 @@ const LANGUAGES: { locale: Locale; name: string }[] = [
   { locale: 'is', name: 'Íslenska' },
 ];
 
-export function LanguageSection() {
+export function getLanguageName(locale: Locale): string {
+  return LANGUAGES.find((item) => item.locale === locale)?.name ?? locale;
+}
+
+export function LanguageSection(props: { hideTitle?: boolean } = {}) {
   const { t, locale, setLocale } = useI18n();
 
   return (
-    <SettingsSection as='fieldset' title={t('settings.language')}>
+    <SettingsSection
+      as='fieldset'
+      title={t('settings.language')}
+      hideTitle={props.hideTitle}
+    >
       <div class='flex flex-col gap-2'>
         <For each={LANGUAGES}>
           {(language) => (

@@ -5,7 +5,9 @@ import {
   createSignal,
   onCleanup,
   type Accessor,
+  type JSX,
 } from 'solid-js';
+import { User } from 'lucide-solid';
 
 import { validateUsername } from '@auth';
 import Button from '@components/Button';
@@ -25,7 +27,7 @@ import {
 } from '@stores/user-profile-store';
 
 import { DISPLAY_NAME_MAX_LENGTH } from '../../../../shared/constants';
-import { SettingsSection } from '../SettingsSection';
+import { SettingsNavRow, SettingsSection } from '../SettingsSection';
 
 type StatusMessage = {
   tone: 'status' | 'error';
@@ -186,106 +188,156 @@ function ProfileForm(props: { profile: Accessor<LoggedInUserProfile> }) {
   }
 
   return (
-    <div class='flex flex-col gap-4'>
-      <form class='flex flex-col gap-3' onSubmit={(e) => void saveProfile(e)}>
-        <TextField
-          label={t('settings.display_name')}
-          name='displayName'
-          value={displayName()}
-          maxLength={DISPLAY_NAME_MAX_LENGTH}
-          disabled={savingProfile()}
-          error={displayNameError()}
-          onChange={(value) => {
-            setDisplayName(value);
-            setDisplayNameError('');
-            setProfileStatus(null);
-          }}
-        />
-        <TextField
-          label={t('settings.username')}
-          name='username'
-          value={username()}
-          readOnly={!usernameEditable()}
-          disabled={savingProfile()}
-          autocomplete='username'
-          autocapitalize='none'
-          description={
-            usernameEditable()
-              ? undefined
-              : t('settings.username_readonly_hint')
-          }
-          error={usernameError()}
-          onChange={(value) => {
-            setUsername(value);
-            setUsernameError('');
-            setProfileStatus(null);
-          }}
-        />
-        <div class='flex items-center gap-3'>
-          <Button
-            type='submit'
-            variant='primary'
-            loading={savingProfile()}
-            disabled={!isDirty()}
-          >
-            {savingProfile() ? t('shared.saving') : t('shared.save')}
-          </Button>
-          <Show when={profileStatus()}>
-            {(status) => (
-              <p
-                role={status().tone === 'error' ? 'alert' : 'status'}
-                class={
-                  status().tone === 'error'
-                    ? 'm-0 text-sm text-danger'
-                    : 'm-0 text-sm text-text-secondary'
-                }
-              >
-                {status().text}
-              </p>
-            )}
-          </Show>
-        </div>
-      </form>
-
-      <SettingCheckbox
-        label={t('settings.discoverable')}
-        description={t('settings.discoverable_hint')}
-        savedText={t('settings.discoverable_saved')}
-        checked={props.profile().discoverable}
-        save={setDiscoverable}
+    <form class='flex flex-col gap-3' onSubmit={(e) => void saveProfile(e)}>
+      <TextField
+        label={t('settings.display_name')}
+        name='displayName'
+        value={displayName()}
+        maxLength={DISPLAY_NAME_MAX_LENGTH}
+        disabled={savingProfile()}
+        error={displayNameError()}
+        onChange={(value) => {
+          setDisplayName(value);
+          setDisplayNameError('');
+          setProfileStatus(null);
+        }}
       />
-      <SettingCheckbox
-        label={t('settings.share_read_receipts')}
-        description={t('settings.share_read_receipts_hint')}
-        savedText={t('settings.share_read_receipts_saved')}
-        checked={props.profile().shareReadReceipts}
-        save={setShareReadReceipts}
+      <TextField
+        label={t('settings.username')}
+        name='username'
+        value={username()}
+        readOnly={!usernameEditable()}
+        disabled={savingProfile()}
+        autocomplete='username'
+        autocapitalize='none'
+        description={
+          usernameEditable() ? undefined : t('settings.username_readonly_hint')
+        }
+        error={usernameError()}
+        onChange={(value) => {
+          setUsername(value);
+          setUsernameError('');
+          setProfileStatus(null);
+        }}
       />
-    </div>
+      <div class='flex items-center gap-3'>
+        <Button
+          type='submit'
+          variant='primary'
+          loading={savingProfile()}
+          disabled={!isDirty()}
+        >
+          {savingProfile() ? t('shared.saving') : t('shared.save')}
+        </Button>
+        <Show when={profileStatus()}>
+          {(status) => (
+            <p
+              role={status().tone === 'error' ? 'alert' : 'status'}
+              class={
+                status().tone === 'error'
+                  ? 'm-0 text-sm text-danger'
+                  : 'm-0 text-sm text-text-secondary'
+              }
+            >
+              {status().text}
+            </p>
+          )}
+        </Show>
+      </div>
+    </form>
   );
 }
 
-export function ProfileSection() {
+function ProfileLoadGate(props: {
+  children: (profile: Accessor<LoggedInUserProfile>) => JSX.Element;
+  fallbackClass?: string;
+}) {
   const { t } = useI18n();
   const profile = () => getLoggedInUserProfile();
 
   return (
-    <SettingsSection title={t('settings.profile')}>
-      <Switch fallback={<Spinner label={t('shared.loading')} />}>
-        <Match when={profile()}>
-          {(loaded) => <ProfileForm profile={loaded} />}
-        </Match>
-        <Match when={hasLoggedInUserProfileLoadFailed()}>
-          <div class='flex items-center gap-3'>
-            <p role='alert' class='m-0 text-sm text-danger'>
-              {t('settings.profile_load_failed')}
-            </p>
-            <Button onClick={() => retryLoggedInUserProfileLoad()}>
-              {t('shared.retry')}
-            </Button>
-          </div>
-        </Match>
-      </Switch>
+    <Switch
+      fallback={
+        <div class={props.fallbackClass}>
+          <Spinner label={t('shared.loading')} />
+        </div>
+      }
+    >
+      <Match when={profile()}>{(loaded) => props.children(loaded)}</Match>
+      <Match when={hasLoggedInUserProfileLoadFailed()}>
+        <div
+          class={`flex items-center gap-3 ${props.fallbackClass ?? ''}`.trim()}
+        >
+          <p role='alert' class='m-0 text-sm text-danger'>
+            {t('settings.profile_load_failed')}
+          </p>
+          <Button onClick={() => retryLoggedInUserProfileLoad()}>
+            {t('shared.retry')}
+          </Button>
+        </div>
+      </Match>
+    </Switch>
+  );
+}
+
+export function AccountOverview(props: {
+  onEditProfile: () => void;
+  profileButtonRef?: (el: HTMLButtonElement) => void;
+}) {
+  const { t } = useI18n();
+
+  return (
+    <ProfileLoadGate fallbackClass='px-3.5 py-3'>
+      {(loaded) => {
+        const title = () =>
+          loaded().displayName || loaded().username || t('settings.profile');
+        const subtitle = () =>
+          loaded().username
+            ? `@${loaded().username} · ${t('settings.edit_profile')}`
+            : t('settings.edit_profile');
+
+        return (
+          <>
+            <SettingsNavRow
+              ref={props.profileButtonRef}
+              icon={<User size={18} />}
+              title={title()}
+              subtitle={subtitle()}
+              onClick={props.onEditProfile}
+            />
+            <div class='px-3.5 py-3'>
+              <SettingCheckbox
+                label={t('settings.discoverable')}
+                description={t('settings.discoverable_hint')}
+                savedText={t('settings.discoverable_saved')}
+                checked={loaded().discoverable}
+                save={setDiscoverable}
+              />
+            </div>
+            <div class='px-3.5 py-3'>
+              <SettingCheckbox
+                label={t('settings.share_read_receipts')}
+                description={t('settings.share_read_receipts_hint')}
+                savedText={t('settings.share_read_receipts_saved')}
+                checked={loaded().shareReadReceipts}
+                save={setShareReadReceipts}
+              />
+            </div>
+          </>
+        );
+      }}
+    </ProfileLoadGate>
+  );
+}
+
+export function ProfileSection(props: { hideTitle?: boolean } = {}) {
+  const { t } = useI18n();
+
+  return (
+    <SettingsSection title={t('settings.profile')} hideTitle={props.hideTitle}>
+      <ProfileLoadGate>
+        {(loaded) => <ProfileForm profile={loaded} />}
+      </ProfileLoadGate>
     </SettingsSection>
   );
 }
