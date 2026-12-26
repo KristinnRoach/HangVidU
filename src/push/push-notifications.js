@@ -378,10 +378,17 @@ export class PushNotifications {
       return { ok: false, error: 'call-notifications-disabled' };
     }
 
+    // A call can be answered before enable() has set this.subscription.
+    const subscription =
+      this.subscription ||
+      (await this.getServiceWorkerRegistration()
+        .then(({ pushManager }) => pushManager.getSubscription())
+        .catch(() => null));
+
     try {
       const result = await callCloudFunction('sendCallNotification', {
         targetUserId: call.calleeId,
-        excludeEndpoint: this.subscription?.endpoint,
+        excludeEndpoint: subscription?.endpoint,
         callData: {
           type: response === 'accepted' ? 'call_answered' : 'call_declined',
           callInviteId: call.callInviteId,

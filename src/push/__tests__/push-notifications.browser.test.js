@@ -396,7 +396,6 @@ describe('PushNotifications', () => {
 
   it('gives every push about one call the same notification id', async () => {
     await controller.initialize();
-    controller.subscription = subscription;
     const call = {
       callInviteId: 'invite-1',
       roomId: 'room-shared',
@@ -425,7 +424,8 @@ describe('PushNotifications', () => {
       ['call_answered', 'invite-1'],
       ['incoming_call', 'invite-2'],
     ]);
-    // The browser that answered must not be told about its own action.
+    // The browser that answered must not be told about its own action, even
+    // when enable() hasn't stored its subscription yet.
     expect(requests[2].excludeEndpoint).toBe(subscription.endpoint);
   });
 
