@@ -12,6 +12,11 @@ send; it is not a database-only trigger. Backend Functions validate requests,
 store subscriptions, and deliver web push. [sw/](sw/) owns native display and click
 routing. Keep in-app notification UI separate from this delivery path.
 
+All pushes about one call use its `callInviteId` as `notificationId`, so a missed,
+answered, or declined push replaces the ring. Safari doesn't replace by tag, so
+the service worker also closes ended rings; newer Safari ignores that for a ring
+under 30 seconds old, which then stays until the next push or app open.
+
 Add notification kinds through the shared contracts, backend, and service worker
 together. Do not add content-bearing push to private session messaging.
 

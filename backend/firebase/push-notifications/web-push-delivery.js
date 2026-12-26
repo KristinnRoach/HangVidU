@@ -1,15 +1,14 @@
 const { getDatabase } = require('firebase-admin/database');
 
 const { ensureWebPushConfigured, webpush } = require('./config');
-const {
-  buildPushTopic,
-  isIncomingCallType,
-} = require('./notification-payload-builder');
+const { buildPushTopic } = require('./notification-payload-builder');
 const { maskSubscriptionKey } = require('./subscription-ownership-store');
 
 const PUSH_TTL_SECONDS = {
   incoming_call: 30,
   missed_call: 300,
+  call_answered: 300,
+  call_declined: 300,
   message: 3600,
   default: 60,
 };
@@ -18,7 +17,12 @@ const PUSH_TTL_SECONDS = {
 // in Doze. Normal-urgency pushes are deferred to a Doze maintenance window (or
 // dropped past TTL), which is why messages were unreliable on Android while calls
 // were fine. missed_call is a deferrable follow-up, so it stays normal.
-const HIGH_URGENCY_TYPES = new Set(['incoming_call', 'message']);
+const HIGH_URGENCY_TYPES = new Set([
+  'incoming_call',
+  'call_answered',
+  'call_declined',
+  'message',
+]);
 
 function getPushTtlSeconds(type) {
   return PUSH_TTL_SECONDS[type] || PUSH_TTL_SECONDS.default;
@@ -35,11 +39,13 @@ function getPushUrgency(type) {
  * it) resolves true once every Android Ringer has taken the call push. Browsers
  * on Ringer phones (`deviceInfo.nativeRinger`) are then skipped so they don't
  * show a second call alert; if any Ringer push failed they still get it.
+ *
+ * `excludeEndpoint` is the browser that sent the push about its own action.
  */
 async function sendWebPushToUser(
   userId,
   payload,
-  { skipNativeRingerDevices = Promise.resolve(false) } = {},
+  { skipNativeRingerDevices = Promise.resolve(false), excludeEndpoint } = {},
 ) {
   ensureWebPushConfigured();
 
@@ -62,7 +68,9 @@ async function sendWebPushToUser(
   }
 
   const entries = Object.entries(subscriptionsData).filter(
-    ([, value]) => value?.subscription?.endpoint,
+    ([, value]) =>
+      value?.subscription?.endpoint &&
+      value.subscription.endpoint !== excludeEndpoint,
   );
 
   if (entries.length === 0) {
@@ -96,11 +104,8 @@ async function sendWebPushToUser(
         await webpush.sendNotification(value.subscription, payloadJson, {
           TTL: getPushTtlSeconds(payload.data?.type),
           urgency: getPushUrgency(payload.data?.type),
-          topic:
-            isIncomingCallType(payload.data?.type) &&
-            payload.data?.notificationId
-              ? buildPushTopic(payload.data.notificationId)
-              : undefined,
+          // An undelivered push about the same call is replaced, not queued.
+          topic: buildPushTopic(payload.data?.notificationId),
         });
         successKeys.push(key);
       } catch (error) {

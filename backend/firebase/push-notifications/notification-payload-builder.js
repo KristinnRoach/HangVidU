@@ -12,12 +12,12 @@ function buildPushTopic(notificationId) {
     .slice(0, 32);
 }
 
-// Sent by the callee's own client after answering or declining, so their
-// Android Ringer stops ringing. FCM-only: Web Push would show a notification.
-const RINGER_STOP_TYPES = new Set(['call_answered', 'call_declined']);
+// Sent by the callee's own client after answering or declining, so their other
+// devices stop ringing and replace the incoming-call notification.
+const CALL_HANDLED_TYPES = new Set(['call_answered', 'call_declined']);
 
-function isRingerStopType(type) {
-  return RINGER_STOP_TYPES.has(type);
+function isCallHandledType(type) {
+  return CALL_HANDLED_TYPES.has(type);
 }
 
 function resolveCallNotificationType(type) {
@@ -28,7 +28,7 @@ function resolveCallNotificationType(type) {
   if (
     type === 'incoming_call' ||
     type === 'missed_call' ||
-    isRingerStopType(type)
+    isCallHandledType(type)
   ) {
     return type;
   }
@@ -38,19 +38,16 @@ function resolveCallNotificationType(type) {
   throw error;
 }
 
-function isIncomingCallType(type) {
-  return type === 'incoming_call';
-}
-
 /**
  * Normalizes call-like input into the payload shape expected by the service worker.
  */
 function buildCallPayload(callData = {}) {
   const type = resolveCallNotificationType(callData.type);
-  if (isRingerStopType(type)) {
+  if (isCallHandledType(type)) {
     return {
-      title: '',
-      body: '',
+      title: `Call from ${callData.callerName || 'Someone'}`,
+      body:
+        type === 'call_answered' ? 'Answered elsewhere' : 'Declined elsewhere',
       data: {
         type,
         ...(callData.callInviteId
@@ -59,6 +56,9 @@ function buildCallPayload(callData = {}) {
         roomId: callData.roomId || '',
         callerId: callData.callerId || '',
         targetUserId: callData.targetUserId || '',
+        ...(callData.notificationId
+          ? { notificationId: callData.notificationId }
+          : {}),
         timestamp: Date.now().toString(),
       },
     };
@@ -118,6 +118,5 @@ module.exports = {
   buildCallPayload,
   buildMessagePayload,
   buildPushTopic,
-  isIncomingCallType,
-  isRingerStopType,
+  isCallHandledType,
 };
