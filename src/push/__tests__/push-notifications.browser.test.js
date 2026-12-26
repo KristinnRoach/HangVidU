@@ -394,34 +394,39 @@ describe('PushNotifications', () => {
     );
   });
 
-  it('reuses the active call notification id when sending a missed call follow-up', async () => {
+  it('gives every push about one call the same notification id', async () => {
     await controller.initialize();
-
-    const incomingResult = await controller.sendIncomingCall({
-      targetUserId: 'target-user',
+    const call = {
+      callInviteId: 'invite-1',
       roomId: 'room-shared',
       callerId: 'caller-1',
       callerName: 'Caller Name',
+    };
+
+    await controller.sendIncomingCall({ targetUserId: 'callee', ...call });
+    await controller.sendMissedCall({ targetUserId: 'callee', ...call });
+    await controller.sendCallHandled({
+      call: { calleeId: 'callee', ...call },
+      response: 'accepted',
+    });
+    await controller.sendIncomingCall({
+      targetUserId: 'callee',
+      ...call,
+      callInviteId: 'invite-2',
     });
 
-    await controller.sendMissedCall({
-      targetUserId: 'target-user',
-      roomId: 'room-shared',
-      callerId: 'caller-1',
-      callerName: 'Caller Name',
-    });
-
-    const incomingRequest = JSON.parse(fetch.mock.calls[0][1].body);
-    const missedRequest = JSON.parse(fetch.mock.calls[1][1].body);
-
-    expect(incomingResult.notificationId).toBeTruthy();
-    expect(incomingRequest.callData.notificationId).toBe(
-      incomingResult.notificationId,
-    );
-    expect(missedRequest.callData.notificationId).toBe(
-      incomingResult.notificationId,
-    );
-    expect(missedRequest.callData.type).toBe('missed_call');
+    const requests = fetch.mock.calls.map(([, { body }]) => JSON.parse(body));
+    expect(
+      requests.map(({ callData }) => [callData.type, callData.notificationId]),
+    ).toEqual([
+      ['incoming_call', 'invite-1'],
+      ['missed_call', 'invite-1'],
+      ['call_answered', 'invite-1'],
+      ['incoming_call', 'invite-2'],
+    ]);
+    // The browser that answered must not be told about its own action, even
+    // when enable() hasn't stored its subscription yet.
+    expect(requests[2].excludeEndpoint).toBe(subscription.endpoint);
   });
 
   it('rejects legacy call notification types', async () => {
@@ -520,11 +525,6 @@ describe('PushNotifications', () => {
     controller.permissionState = 'granted';
     controller.isEnabled = true;
     controller.subscription = subscription;
-    controller.trackNotification('call_room-42', {
-      type: 'incoming_call',
-      roomId: 'room-42',
-      notificationId: 'notif-42',
-    });
 
     const callback = vi.fn();
     controller.onPermissionChange(callback);
@@ -533,7 +533,6 @@ describe('PushNotifications', () => {
 
     expect(result).toBe(true);
     expect(controller.isNotificationEnabled()).toBe(false);
-    expect(controller.activeNotifications.size).toBe(0);
     expect(callback).toHaveBeenCalledWith('disabled');
   });
 

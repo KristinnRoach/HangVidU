@@ -1,4 +1,8 @@
-import { buildNotificationPresentation } from './notification-presentation.js';
+import { CALLING_TTL_MS } from '../../../shared/constants';
+import {
+  buildNotificationPresentation,
+  isIncomingCallType,
+} from './notification-presentation.js';
 
 /**
  * Parses incoming push payloads from JSON when possible, with a text fallback.
@@ -43,6 +47,12 @@ export async function handlePushEvent(event) {
   }
 
   try {
+    await closeEndedRings(pushId, presentation.tag);
+  } catch (error) {
+    console.warn('[SW] ended call notification cleanup failed', error);
+  }
+
+  try {
     const clients = await getWindowClients();
     clients.forEach((client) =>
       client.postMessage({ type: 'PUSH_NOTIFICATION_SHOWN' }),
@@ -68,6 +78,26 @@ export async function handlePushEvent(event) {
 }
 
 const FOREGROUND_CLOSE_DELAY_MS = 4000;
+
+/**
+ * Closes "Tap to answer" notifications for calls that are over: replaced by the
+ * push just shown, or past the ringing time.
+ *
+ * Safari doesn't replace notifications by tag (webkit.org/b/258922). Newer
+ * versions also ignore close() for the first 30 s (webkit.org/b/309940), so a
+ * ring answered sooner stays until the next push or until the app is opened.
+ */
+async function closeEndedRings(pushId, tag) {
+  const notifications = await self.registration.getNotifications();
+  notifications
+    .filter(
+      ({ data, tag: ringTag }) =>
+        isIncomingCallType(data?.type) &&
+        data.pushId !== pushId &&
+        (ringTag === tag || Date.now() - data.timestamp > CALLING_TTL_MS),
+    )
+    .forEach((n) => n.close());
+}
 
 function getWindowClients() {
   return self.clients.matchAll({ type: 'window', includeUncontrolled: true });

@@ -2,7 +2,7 @@ const { verifyAuthHeader } = require('./auth');
 const { sendFcmCallToUser } = require('./ringer/fcm-delivery');
 const {
   buildCallPayload,
-  isRingerStopType,
+  isCallHandledType,
 } = require('./notification-payload-builder');
 const { sendWebPushToUser } = require('./web-push-delivery');
 
@@ -55,7 +55,7 @@ function createSendCallNotificationHandler({
 
       const uid = await verifyAuth(req);
 
-      const { targetUserId, callData } = req.body || {};
+      const { targetUserId, callData, excludeEndpoint } = req.body || {};
       if (!targetUserId || !callData) {
         return res
           .status(400)
@@ -67,23 +67,15 @@ function createSendCallNotificationHandler({
         targetUserId,
       });
 
-      if (isRingerStopType(payload.data.type)) {
-        // Only the callee may stop their own Ringer.
-        if (targetUserId !== uid) {
-          return res.status(403).json({ error: 'Forbidden' });
-        }
-        const fcm = await sendFcmCall(targetUserId, payload);
-        return res.json({
-          success: fcm.successCount > 0,
-          delivered: fcm.successCount > 0,
-          successCount: fcm.successCount || 0,
-          failureCount: fcm.failureCount || 0,
-        });
+      // Only the callee may tell their own devices the call was handled.
+      if (isCallHandledType(payload.data.type) && targetUserId !== uid) {
+        return res.status(403).json({ error: 'Forbidden' });
       }
 
       const fcmPromise = sendFcmCall(targetUserId, payload);
       const [webSettled, fcmSettled] = await Promise.allSettled([
         sendWebPush(targetUserId, payload, {
+          excludeEndpoint,
           // Results aren't tied to a phone, so any failed Ringer keeps Web Push
           // on all Ringer phones: a duplicate alert beats a missed call.
           skipNativeRingerDevices: fcmPromise.then(
