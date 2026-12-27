@@ -15,10 +15,52 @@ import {
   type PreferredDeviceKind,
 } from '../preferred-devices';
 
+const DEFAULT_DEVICE_LABEL_MAX = 28;
+
+function truncateLabel(label: string, max = DEFAULT_DEVICE_LABEL_MAX): string {
+  const chars = Array.from(label.trim());
+  if (chars.length <= max) return chars.join('');
+  return `${chars
+    .slice(0, max - 1)
+    .join('')
+    .trimEnd()}…`;
+}
+
+/**
+ * Resolves the physical device behind the OS default for a media kind.
+ * Chromium exposes a `deviceId: "default"` alias (sharing `groupId` with the
+ * physical device); Firefox, Safari, and video inputs list the default first.
+ */
+function findDefaultDeviceLabel(
+  devices: MediaDeviceInfo[],
+  listed: MediaDeviceInfo[],
+  kind: PreferredDeviceKind,
+): string | null {
+  if (listed.length === 0) return null;
+  const alias = devices.find(
+    (device) =>
+      device.kind === kind && device.deviceId === 'default' && device.label,
+  );
+  if (alias) {
+    const sameGroup = alias.groupId
+      ? listed.filter((device) => device.groupId === alias.groupId)
+      : [];
+    const match =
+      sameGroup.length === 1
+        ? sameGroup[0]
+        : (sameGroup.find((device) => alias.label.includes(device.label)) ??
+          listed.find((device) => alias.label.includes(device.label)) ??
+          sameGroup[0]);
+    if (match) return match.label;
+  }
+  return listed[0]?.label ?? null;
+}
+
 function DeviceSelect(props: {
   label: string;
   kind: PreferredDeviceKind;
   devices: MediaDeviceInfo[];
+  defaultLabel: string | null;
   /** False until the browser reveals which devices are connected. */
   known: boolean;
   saveState: SaveIndicatorState;
@@ -72,7 +114,11 @@ function DeviceSelect(props: {
         onChange={(event) => choose(event.currentTarget.value)}
       >
         <option value='' selected={!preferred()}>
-          {t('settings.device_default')}
+          {props.defaultLabel
+            ? t('settings.device_default_named', {
+                name: truncateLabel(props.defaultLabel),
+              })
+            : t('settings.device_default')}
         </option>
         <For each={options()}>
           {(device) => (
@@ -203,12 +249,20 @@ export function CallDevicesSetting() {
     ),
   );
 
+  const videoDevices = () => available('videoinput');
+  const audioDevices = () => available('audioinput');
+
   return (
     <div class='flex flex-col gap-3'>
       <DeviceSelect
         label={t('settings.camera')}
         kind='videoinput'
-        devices={available('videoinput')}
+        devices={videoDevices()}
+        defaultLabel={findDefaultDeviceLabel(
+          devices(),
+          videoDevices(),
+          'videoinput',
+        )}
         known={loaded() && !isHidden('videoinput')}
         saveState={saveStates().videoinput}
         onChoose={() => void apply('videoinput')}
@@ -216,7 +270,12 @@ export function CallDevicesSetting() {
       <DeviceSelect
         label={t('settings.microphone')}
         kind='audioinput'
-        devices={available('audioinput')}
+        devices={audioDevices()}
+        defaultLabel={findDefaultDeviceLabel(
+          devices(),
+          audioDevices(),
+          'audioinput',
+        )}
         known={loaded() && !isHidden('audioinput')}
         saveState={saveStates().audioinput}
         onChoose={() => void apply('audioinput')}

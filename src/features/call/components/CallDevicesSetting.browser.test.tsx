@@ -14,8 +14,12 @@ vi.mock('../call-handshake.js', () => ({
   }),
 }));
 
-const device = (kind: MediaDeviceKind, deviceId = '', label = '') =>
-  ({ kind, deviceId, label, groupId: '' }) as MediaDeviceInfo;
+const device = (
+  kind: MediaDeviceKind,
+  deviceId = '',
+  label = '',
+  groupId = '',
+) => ({ kind, deviceId, label, groupId }) as MediaDeviceInfo;
 
 const named = [
   device('audioinput', 'default', 'Default - Desk mic'),
@@ -52,12 +56,15 @@ it('saves a chosen camera and returns to the system default', async () => {
   render(() => <CallDevicesSetting />);
   await vi.waitFor(() =>
     expect(labels('Camera')).toEqual([
-      'System default',
+      'System default (Built-in camera)',
       'Built-in camera',
       'USB camera',
     ]),
   );
-  expect(labels('Microphone')).toEqual(['System default', 'Desk mic']);
+  expect(labels('Microphone')).toEqual([
+    'System default (Desk mic)',
+    'Desk mic',
+  ]);
 
   expect(screen.queryByRole('status')).toBeNull();
 
@@ -89,7 +96,7 @@ it('marks a disconnected device but keeps it selected when the list changes', as
 
   await vi.waitFor(() =>
     expect(labels('Camera')).toEqual([
-      'System default',
+      'System default (Built-in camera)',
       'Built-in camera',
       'USB camera',
     ]),
@@ -191,4 +198,31 @@ it('explains blocked access and lets the user retry', async () => {
     'access is blocked',
   );
   expect(button.disabled).toBe(false);
+});
+
+it('matches the OS default alias by groupId and truncates long default labels', async () => {
+  devices = [
+    device('audioinput', 'default', 'Sjálfgefið - USB Headset', 'grp-usb'),
+    device('audioinput', 'mic-1', 'Built-in mic', 'grp-builtin'),
+    device('audioinput', 'mic-2', 'USB Headset', 'grp-usb'),
+    device(
+      'videoinput',
+      'cam-1',
+      'Ultra Wide 4K Conference Studio Webcam Pro',
+      'grp-cam',
+    ),
+  ];
+  render(() => <CallDevicesSetting />);
+
+  await vi.waitFor(() =>
+    expect(labels('Microphone')).toEqual([
+      'System default (USB Headset)',
+      'Built-in mic',
+      'USB Headset',
+    ]),
+  );
+  expect(labels('Camera')).toEqual([
+    'System default (Ultra Wide 4K Conference St…)',
+    'Ultra Wide 4K Conference Studio Webcam Pro',
+  ]);
 });

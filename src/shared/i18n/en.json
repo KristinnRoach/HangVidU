@@ -20,6 +20,7 @@
   "settings.camera": "Camera",
   "settings.microphone": "Microphone",
   "settings.device_default": "System default",
+  "settings.device_default_named": "System default ({name})",
   "settings.devices_hint": "Allow camera and microphone access to choose devices.",
   "settings.devices_show": "Show devices",
   "settings.devices_next_call": "Used from your next call.",
