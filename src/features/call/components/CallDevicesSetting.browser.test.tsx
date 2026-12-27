@@ -102,6 +102,8 @@ it('does not call a device disconnected while the browser hides devices', async 
   await screen.findByRole('button', { name: 'Show devices' });
 
   expect(labels('Camera')).toEqual(['System default', 'USB camera']);
+  expect(select('Camera').disabled).toBe(false);
+  expect(select('Microphone').disabled).toBe(true);
 });
 
 it('switches the current call and reports when that fails', async () => {
@@ -147,9 +149,16 @@ it('asks only for hidden kinds, then lists them and stops capturing', async () =
   });
   render(() => <CallDevicesSetting />);
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Show devices' }));
+  const showButton = await screen.findByRole('button', {
+    name: 'Show devices',
+  });
+  expect(select('Camera').disabled).toBe(true);
+  expect(select('Microphone').disabled).toBe(false);
+
+  fireEvent.click(showButton);
 
   await vi.waitFor(() => expect(labels('Camera')).toHaveLength(3));
+  expect(select('Camera').disabled).toBe(false);
   expect(getUserMedia).toHaveBeenCalledExactlyOnceWith({
     audio: false,
     video: true,

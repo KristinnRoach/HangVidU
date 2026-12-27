@@ -58,8 +58,9 @@ function DeviceSelect(props: {
       </label>
       <select
         id={id}
+        disabled={options().length === 0}
         aria-describedby={disconnected() ? `${id}-hint` : undefined}
-        class='w-full min-w-0 rounded-md border border-border-primary bg-bg-primary px-2.5 py-1.5 text-sm text-text-primary focus-visible:border-primary focus-visible:outline-none'
+        class='w-full min-w-0 rounded-md border border-border-primary bg-bg-primary px-2.5 py-1.5 text-sm text-text-primary focus-visible:border-primary focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50'
         onChange={(event) => choose(event.currentTarget.value)}
       >
         <option value='' selected={!preferred()}>
