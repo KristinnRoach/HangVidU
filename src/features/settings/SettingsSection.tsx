@@ -66,7 +66,7 @@ export function SettingsNavRow(props: SettingsNavRowProps) {
       ref={props.ref}
       type='button'
       onClick={props.onClick}
-      class='flex w-full cursor-pointer items-center gap-3 px-3.5 py-3 text-left transition-colors hover:bg-bg-brighter focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary'
+      class='flex w-full cursor-pointer items-center gap-3 rounded-none px-3.5 py-3 text-left transition-colors hover:bg-bg-brighter focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary'
     >
       <span class='shrink-0 text-text-secondary' aria-hidden='true'>
         {props.icon}
@@ -78,7 +78,7 @@ export function SettingsNavRow(props: SettingsNavRowProps) {
         <Show when={props.subtitle}>
           <span
             lang={props.subtitleLang}
-            class='block truncate text-xs text-text-tertiary'
+            class='mt-0.5 block truncate text-xs text-text-tertiary'
           >
             {props.subtitle}
           </span>

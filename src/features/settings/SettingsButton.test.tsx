@@ -16,7 +16,10 @@ import {
 } from 'vite-plus/test';
 
 import { getLocale, setLocale } from '@shared/i18n';
-import type { LoggedInUserProfile } from '@stores/user-profile-store';
+import {
+  updateOwnProfile,
+  type LoggedInUserProfile,
+} from '@stores/user-profile-store';
 
 const [isLoggedIn, setIsLoggedIn] = createSignal(false);
 const [isLoggingOut, setIsLoggingOut] = createSignal(false);
@@ -104,7 +107,7 @@ describe('SettingsButton', () => {
     );
   });
 
-  it('shows Account overview when signed in and drills into Profile', async () => {
+  async function openProfile() {
     setIsLoggedIn(true);
     setUser({ uid: 'u1' });
     setProfile({
@@ -141,6 +144,90 @@ describe('SettingsButton', () => {
         screen.getByRole('button', { name: 'Back' }),
       ),
     );
+  }
+
+  it('keeps unsaved changes until the user confirms Back or dismissal', async () => {
+    await openProfile();
+    const name = screen.getByLabelText('Display name');
+    fireEvent.input(name, { target: { value: 'New name' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    const prompt = await screen.findByRole('dialog', {
+      name: 'Discard profile changes?',
+    });
+    await waitFor(() =>
+      expect(prompt.contains(document.activeElement)).toBe(true),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Keep editing' }));
+    expect(name).toHaveProperty('value', 'New name');
+
+    fireEvent.keyDown(name, { key: 'Escape' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole('button', { name: 'Settings' }),
+      ),
+    );
+  });
+
+  it('returns to the saved profile after discarding from Back', async () => {
+    await openProfile();
+    fireEvent.input(screen.getByLabelText('Username'), {
+      target: { value: 'new_username' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+    const row = await screen.findByRole('button', { name: /Alice/ });
+    await waitFor(() => expect(document.activeElement).toBe(row));
+    fireEvent.click(row);
+    expect(screen.getByLabelText('Username')).toHaveProperty(
+      'value',
+      'alice_1',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    expect(screen.getByRole('button', { name: /Alice/ })).toBeTruthy();
+  });
+
+  it('keeps Profile open during a save and shows failures before leaving', async () => {
+    await openProfile();
+    let failSave!: (error: Error) => void;
+    vi.mocked(updateOwnProfile).mockReturnValueOnce(
+      new Promise((_, reject) => {
+        failSave = reject;
+      }),
+    );
+    fireEvent.input(screen.getByLabelText('Display name'), {
+      target: { value: 'New name' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(screen.getByRole('region', { name: 'Profile' })).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Discard' })).toBeNull();
+
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      failSave(new Error('Save failed'));
+      expect(await screen.findByRole('alert')).toHaveProperty(
+        'textContent',
+        "Couldn't save changes. Try again.",
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Back' }));
+      expect(
+        await screen.findByRole('button', { name: 'Discard' }),
+      ).toBeTruthy();
+    } finally {
+      log.mockRestore();
+    }
+  });
+
+  it('clears the draft and confirmation on logout', async () => {
+    await openProfile();
+    fireEvent.input(screen.getByLabelText('Display name'), {
+      target: { value: 'Draft' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await screen.findByRole('button', { name: 'Discard' });
 
     // Logging out while in Profile exits the signed-in sub-view cleanly.
     setIsLoggedIn(false);
@@ -149,5 +236,7 @@ describe('SettingsButton', () => {
       expect(screen.queryByRole('region', { name: 'Profile' })).toBeNull(),
     );
     expect(screen.getByRole('button', { name: /Language/ })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 });

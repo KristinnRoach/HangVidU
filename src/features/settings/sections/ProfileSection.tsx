@@ -12,6 +12,7 @@ import { User } from 'lucide-solid';
 import { validateUsername } from '@auth';
 import Button from '@components/Button';
 import Checkbox from '@components/Checkbox';
+import Dialog from '@components/dialogs/Dialog';
 import { Spinner } from '@components/Spinner';
 import TextField from '@components/TextField';
 import { useI18n } from '@shared/i18n';
@@ -96,7 +97,15 @@ function SettingCheckbox(props: {
   );
 }
 
-function ProfileForm(props: { profile: Accessor<LoggedInUserProfile> }) {
+export type RequestLeave = (leave: () => void) => void;
+
+export type ProfileNavigation = {
+  onLeaveGuard?: (request: RequestLeave | undefined) => void;
+};
+
+function ProfileForm(
+  props: ProfileNavigation & { profile: Accessor<LoggedInUserProfile> },
+) {
   const { t } = useI18n();
   const initial = props.profile();
 
@@ -122,6 +131,13 @@ function ProfileForm(props: { profile: Accessor<LoggedInUserProfile> }) {
   const usernameChanged = () =>
     usernameEditable() && username().trim().toLowerCase() !== savedUsername();
   const isDirty = () => displayNameChanged() || usernameChanged();
+  const [pendingLeave, setPendingLeave] = createSignal<() => void>();
+  props.onLeaveGuard?.((leave) => {
+    if (savingProfile()) return;
+    if (isDirty()) setPendingLeave(() => leave);
+    else leave();
+  });
+  onCleanup(() => props.onLeaveGuard?.(undefined));
 
   async function saveProfile(event: SubmitEvent) {
     event.preventDefault();
@@ -189,6 +205,22 @@ function ProfileForm(props: { profile: Accessor<LoggedInUserProfile> }) {
 
   return (
     <form class='flex flex-col gap-3' onSubmit={(e) => void saveProfile(e)}>
+      <Dialog
+        open={!!pendingLeave()}
+        title={t('settings.discard_title')}
+        onOpenChange={() => setPendingLeave(undefined)}
+        hideCloseButton
+        footer={
+          <>
+            <Button onClick={() => setPendingLeave(undefined)}>
+              {t('settings.keep_editing')}
+            </Button>
+            <Button variant='danger' onClick={() => pendingLeave()?.()}>
+              {t('settings.discard')}
+            </Button>
+          </>
+        }
+      />
       <TextField
         label={t('settings.display_name')}
         name='displayName'
@@ -330,13 +362,17 @@ export function AccountOverview(props: {
   );
 }
 
-export function ProfileSection(props: { hideTitle?: boolean } = {}) {
+export function ProfileSection(
+  props: ProfileNavigation & { hideTitle?: boolean } = {},
+) {
   const { t } = useI18n();
 
   return (
     <SettingsSection title={t('settings.profile')} hideTitle={props.hideTitle}>
       <ProfileLoadGate>
-        {(loaded) => <ProfileForm profile={loaded} />}
+        {(loaded) => (
+          <ProfileForm profile={loaded} onLeaveGuard={props.onLeaveGuard} />
+        )}
       </ProfileLoadGate>
     </SettingsSection>
   );
