@@ -68,9 +68,9 @@ function PushToggle() {
     try {
       if (next) {
         const result: EnableResult = await push.requestPermission();
+        if (result.state === 'granted') hideEnableNotificationsPrompt();
         if (!active) return;
         if (result.state === 'granted') {
-          hideEnableNotificationsPrompt();
           setSaved(true);
         } else {
           setProblem(result);

@@ -46,11 +46,10 @@ function findDefaultDeviceLabel(
       ? listed.filter((device) => device.groupId === alias.groupId)
       : [];
     const match =
-      sameGroup.length === 1
-        ? sameGroup[0]
-        : (sameGroup.find((device) => alias.label.includes(device.label)) ??
-          listed.find((device) => alias.label.includes(device.label)) ??
-          sameGroup[0]);
+      sameGroup.length > 0
+        ? (sameGroup.find((device) => alias.label.includes(device.label)) ??
+          sameGroup[0])
+        : listed.find((device) => alias.label.includes(device.label));
     if (match) return match.label;
   }
   return listed[0]?.label ?? null;
