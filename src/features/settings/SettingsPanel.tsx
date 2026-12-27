@@ -24,7 +24,9 @@ export function SettingsPanel() {
   const { isLoggedIn, isLoggingOut, user } = useAuth();
   const { t, locale } = useI18n();
   const [view, setView] = createSignal<SettingsView>('overview');
+  const [subViewMinHeight, setSubViewMinHeight] = createSignal<number>();
 
+  let overviewRef: HTMLDivElement | undefined;
   let backButtonRef: HTMLButtonElement | undefined;
   const rowRefs: Partial<Record<SubView, HTMLButtonElement>> = {};
 
@@ -37,6 +39,7 @@ export function SettingsPanel() {
       signedInUid,
       () => {
         setView('overview');
+        setSubViewMinHeight(undefined);
       },
       { defer: true },
     ),
@@ -46,6 +49,10 @@ export function SettingsPanel() {
     view() === 'profile' && !signedInUid() ? 'overview' : view();
 
   function openSubView(next: SubView) {
+    // Keep the dialog at the overview's height so drilling into a shorter
+    // sub-view doesn't shrink and shift the dialog vertically.
+    const height = overviewRef?.getBoundingClientRect().height ?? 0;
+    setSubViewMinHeight(height > 0 ? Math.ceil(height) : undefined);
     setView(next);
     queueMicrotask(() => backButtonRef?.focus());
   }
@@ -53,6 +60,7 @@ export function SettingsPanel() {
   function returnToOverview() {
     const previous = activeView();
     setView('overview');
+    setSubViewMinHeight(undefined);
     if (previous !== 'overview') {
       queueMicrotask(() => rowRefs[previous]?.focus());
     }
@@ -75,7 +83,14 @@ export function SettingsPanel() {
     <Show
       when={activeView() === 'overview'}
       fallback={
-        <div class='flex flex-col gap-4'>
+        <div
+          class='flex flex-col gap-4'
+          style={
+            subViewMinHeight()
+              ? { 'min-height': `${subViewMinHeight()}px` }
+              : undefined
+          }
+        >
           <div class='flex items-center gap-1.5 border-b border-border-primary pb-2.5'>
             <button
               ref={backButtonRef}
@@ -107,7 +122,7 @@ export function SettingsPanel() {
         </div>
       }
     >
-      <div class='flex flex-col gap-4'>
+      <div ref={overviewRef} class='flex flex-col gap-4'>
         {/* Keyed by uid so account switches/logout reset transient state cleanly. */}
         <Show when={signedInUid()} keyed>
           <section
