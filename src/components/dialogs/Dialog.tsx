@@ -54,7 +54,7 @@ export default function Dialog(props: DialogProps) {
               event.preventDefault();
               returnFocus.focus();
             }}
-            class={`flex max-h-full flex-col gap-3 overflow-hidden rounded-lg border border-border-primary bg-bg-primary p-4 text-text-primary shadow-lg outline-none ${props.wide ? 'max-w-full' : 'w-full max-w-lg'}`}
+            class={`flex max-h-full flex-col gap-3 overflow-y-auto rounded-lg border border-border-primary bg-bg-primary p-4 text-text-primary shadow-lg outline-none ${props.wide ? 'max-w-full' : 'w-full max-w-lg'}`}
           >
             <header class='flex shrink-0 items-center justify-between gap-4'>
               <KDialog.Title class='m-0 min-w-0 wrap-anywhere text-lg font-semibold'>

@@ -120,7 +120,7 @@ describe('Dialog', () => {
     const closeButton = screen.getByLabelText('shared.close');
     const body = screen.getByText('Body content').parentElement!;
 
-    expect(dialog.className).toContain('overflow-hidden');
+    expect(dialog.className).toContain('overflow-y-auto');
     expect(body.className).toContain('overflow-y-auto');
     expect(body.contains(closeButton)).toBe(false);
   });

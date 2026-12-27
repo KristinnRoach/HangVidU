@@ -75,7 +75,7 @@ export function SettingsPanel(props: ProfileNavigation = {}) {
     >
       <Show when={activeView() !== 'overview'}>
         <div class='col-start-1 row-start-1 flex flex-col gap-4 overflow-y-auto px-4 py-1'>
-          <div class='flex items-center gap-1.5 border-b border-border-primary pb-2.5'>
+          <div class='flex items-center border-b border-border-primary pb-2.5'>
             <button
               ref={backButtonRef}
               type='button'
@@ -84,7 +84,7 @@ export function SettingsPanel(props: ProfileNavigation = {}) {
                 else returnToOverview();
               }}
               aria-label={t('shared.back')}
-              class='-ml-1 flex shrink-0 cursor-pointer items-center justify-center rounded-md p-1 text-text-secondary hover:bg-bg-brighter hover:text-text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary'
+              class='-my-1 -ml-2.5 flex shrink-0 cursor-pointer items-center justify-center rounded-md p-2.5 text-text-secondary hover:bg-bg-brighter hover:text-text-primary focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary'
             >
               <ChevronLeft size={20} aria-hidden='true' />
             </button>
