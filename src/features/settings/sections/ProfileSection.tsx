@@ -263,23 +263,26 @@ function ProfileForm(
           loading={savingProfile()}
           disabled={!isDirty()}
         >
-          {savingProfile() ? t('shared.saving') : t('shared.save')}
+          {t('shared.save')}
         </Button>
-        <Show when={profileOutcome()}>
-          {(outcome) => (
-            <p
-              role={outcome() === 'error' ? 'alert' : 'status'}
-              class={
-                outcome() === 'error'
-                  ? 'm-0 text-sm text-danger'
-                  : 'm-0 text-sm text-text-secondary'
+        <Show
+          when={profileOutcome() === 'error'}
+          fallback={
+            <SaveIndicator
+              state={
+                savingProfile()
+                  ? 'saving'
+                  : profileOutcome() === 'saved'
+                    ? 'saved'
+                    : 'idle'
               }
-            >
-              {outcome() === 'error'
-                ? t('settings.save_failed')
-                : t('settings.profile_saved')}
-            </p>
-          )}
+              savedLabel={t('settings.profile_saved')}
+            />
+          }
+        >
+          <p role='alert' class='m-0 text-sm text-danger'>
+            {t('settings.save_failed')}
+          </p>
         </Show>
       </div>
     </form>

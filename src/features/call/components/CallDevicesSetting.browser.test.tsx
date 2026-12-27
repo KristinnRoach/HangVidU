@@ -59,12 +59,15 @@ it('saves a chosen camera and returns to the system default', async () => {
   );
   expect(labels('Microphone')).toEqual(['System default', 'Desk mic']);
 
+  expect(screen.queryByRole('status')).toBeNull();
+
   fireEvent.change(select('Camera'), { target: { value: 'cam-2' } });
   expect(getPreferredDevice('videoinput')).toEqual({
     deviceId: 'cam-2',
     label: 'USB camera',
   });
   expect(select('Camera').value).toBe('cam-2');
+  expect(screen.getByRole('status').textContent).toBe('Saved');
 
   fireEvent.change(select('Camera'), { target: { value: '' } });
   expect(getPreferredDevice('videoinput')).toBeNull();
@@ -132,12 +135,19 @@ it('clears an earlier failure once a newer choice works', async () => {
   await vi.waitFor(() => expect(labels('Camera')).toHaveLength(3));
 
   fireEvent.change(select('Camera'), { target: { value: 'cam-1' } });
+  expect(screen.getByRole('status').getAttribute('aria-label')).toBe(
+    'Saving...',
+  );
   fireEvent.change(select('Camera'), { target: { value: 'cam-2' } });
   failFirst(new Error('in use'));
   await screen.findByRole('alert');
+  expect(screen.getByRole('status').getAttribute('aria-label')).toBe(
+    'Saving...',
+  );
   finishSecond();
 
   await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(screen.getByRole('status').textContent).toBe('Saved');
 });
 
 it('asks only for hidden kinds, then lists them and stops capturing', async () => {

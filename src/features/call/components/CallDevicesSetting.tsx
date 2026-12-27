@@ -1,6 +1,10 @@
 import { For, Show, createSignal, createUniqueId, onCleanup } from 'solid-js';
 
 import Button from '@components/Button';
+import {
+  SaveIndicator,
+  type SaveIndicatorState,
+} from '@components/SaveIndicator';
 import { useI18n } from '@shared/i18n';
 
 import { useCallHandshake } from '../call-handshake.js';
@@ -17,6 +21,7 @@ function DeviceSelect(props: {
   devices: MediaDeviceInfo[];
   /** False until the browser reveals which devices are connected. */
   known: boolean;
+  saveState: SaveIndicatorState;
   onChoose: () => void;
 }) {
   const { t } = useI18n();
@@ -53,9 +58,12 @@ function DeviceSelect(props: {
 
   return (
     <div class='flex min-w-0 flex-col gap-1 text-text-secondary'>
-      <label class='text-sm' for={id}>
-        {props.label}
-      </label>
+      <div class='flex items-center justify-between gap-2'>
+        <label class='text-sm' for={id}>
+          {props.label}
+        </label>
+        <SaveIndicator state={props.saveState} />
+      </div>
       <select
         id={id}
         disabled={options().length === 0}
@@ -96,6 +104,27 @@ export function CallDevicesSetting() {
   const [loaded, setLoaded] = createSignal(false);
   const [requesting, setRequesting] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
+  const [saveStates, setSaveStates] = createSignal<
+    Record<PreferredDeviceKind, SaveIndicatorState>
+  >({
+    videoinput: 'idle',
+    audioinput: 'idle',
+  });
+  const applySeq: Record<PreferredDeviceKind, number> = {
+    videoinput: 0,
+    audioinput: 0,
+  };
+  let active = true;
+  onCleanup(() => {
+    active = false;
+  });
+
+  function setKindSaveState(
+    kind: PreferredDeviceKind,
+    state: SaveIndicatorState,
+  ) {
+    setSaveStates((prev) => ({ ...prev, [kind]: state }));
+  }
 
   // Browsers hide names and IDs until this page has captured media.
   const isHidden = (kind: PreferredDeviceKind) =>
@@ -142,14 +171,25 @@ export function CallDevicesSetting() {
   }
 
   async function apply(kind: PreferredDeviceKind) {
+    const seq = ++applySeq[kind];
     setError(null);
+    const activeMedia = media();
+    if (!activeMedia) {
+      setKindSaveState(kind, 'saved');
+      return;
+    }
+    setKindSaveState(kind, 'saving');
     try {
-      await media()?.applyPreferredDevice(kind);
+      await activeMedia.applyPreferredDevice(kind);
+      if (!active) return;
       // An earlier choice can fail after this one was made.
       setError(null);
+      if (applySeq[kind] === seq) setKindSaveState(kind, 'saved');
     } catch (error) {
+      if (!active) return;
       console.error('[CallDevicesSetting] Failed to switch device:', error);
       setError(error);
+      if (applySeq[kind] === seq) setKindSaveState(kind, 'idle');
     }
   }
 
@@ -170,6 +210,7 @@ export function CallDevicesSetting() {
         kind='videoinput'
         devices={available('videoinput')}
         known={loaded() && !isHidden('videoinput')}
+        saveState={saveStates().videoinput}
         onChoose={() => void apply('videoinput')}
       />
       <DeviceSelect
@@ -177,6 +218,7 @@ export function CallDevicesSetting() {
         kind='audioinput'
         devices={available('audioinput')}
         known={loaded() && !isHidden('audioinput')}
+        saveState={saveStates().audioinput}
         onChoose={() => void apply('audioinput')}
       />
       <Show

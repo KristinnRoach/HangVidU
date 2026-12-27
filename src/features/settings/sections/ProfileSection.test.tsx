@@ -90,18 +90,24 @@ describe('ProfileSection', () => {
 
   it('saves valid display name and username changes and shows status feedback', async () => {
     seedProfile();
+    let finishSave!: () => void;
     mocks.updateOwnProfile.mockImplementation(
-      async (patch: OwnProfilePatch) => {
-        const next: LoggedInUserProfile = {
-          ...profile()!,
-          ...(patch.displayName !== undefined
-            ? { displayName: patch.displayName }
-            : {}),
-          ...(patch.username !== undefined ? { username: patch.username } : {}),
-        };
-        setProfile(next);
-        return next;
-      },
+      (patch: OwnProfilePatch) =>
+        new Promise<LoggedInUserProfile>((resolve) => {
+          finishSave = () => {
+            const next: LoggedInUserProfile = {
+              ...profile()!,
+              ...(patch.displayName !== undefined
+                ? { displayName: patch.displayName }
+                : {}),
+              ...(patch.username !== undefined
+                ? { username: patch.username }
+                : {}),
+            };
+            setProfile(next);
+            resolve(next);
+          };
+        }),
     );
 
     render(() => <ProfileSection />);
@@ -119,15 +125,19 @@ describe('ProfileSection', () => {
     expect(saveButton).toHaveProperty('disabled', false);
     fireEvent.click(saveButton);
 
+    expect(screen.getByRole('status').getAttribute('aria-label')).toBe(
+      'Saving...',
+    );
+
+    finishSave();
     await waitFor(() =>
       expect(mocks.updateOwnProfile).toHaveBeenCalledWith({
         displayName: 'Alice Smith',
         username: 'alice_smith',
       }),
     );
-    expect(await screen.findByRole('status')).toHaveProperty(
-      'textContent',
-      'Profile saved.',
+    await waitFor(() =>
+      expect(screen.getByRole('status').textContent).toBe('Profile saved.'),
     );
     expect((screen.getByLabelText('Username') as HTMLInputElement).value).toBe(
       'alice_smith',

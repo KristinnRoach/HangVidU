@@ -81,6 +81,7 @@ describe('SettingsButton', () => {
       true,
     );
 
+    expect(screen.queryByRole('status')).toBeNull();
     fireEvent.click(screen.getByRole('radio', { name: 'Íslenska' }));
 
     expect(getLocale()).toBe('is');
@@ -90,6 +91,7 @@ describe('SettingsButton', () => {
       'checked',
       true,
     );
+    expect(screen.getByRole('status').textContent).toBe('Vistað');
 
     fireEvent.click(screen.getByRole('button', { name: 'Til baka' }));
     await waitFor(() =>
