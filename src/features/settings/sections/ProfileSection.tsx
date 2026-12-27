@@ -13,6 +13,10 @@ import { validateUsername } from '@auth';
 import Button from '@components/Button';
 import Checkbox from '@components/Checkbox';
 import Dialog from '@components/dialogs/Dialog';
+import {
+  SaveIndicator,
+  type SaveIndicatorState,
+} from '@components/SaveIndicator';
 import { Spinner } from '@components/Spinner';
 import TextField from '@components/TextField';
 import { useI18n } from '@shared/i18n';
@@ -30,10 +34,7 @@ import {
 import { DISPLAY_NAME_MAX_LENGTH } from '../../../../shared/constants';
 import { SettingsNavRow, SettingsSection } from '../SettingsSection';
 
-type StatusMessage = {
-  tone: 'status' | 'error';
-  text: string;
-};
+type SaveOutcome = 'saved' | 'error';
 
 /** A checkbox that saves on toggle and falls back to `checked` on failure. */
 function SettingCheckbox(props: {
@@ -45,25 +46,31 @@ function SettingCheckbox(props: {
 }) {
   const { t } = useI18n();
   const [pending, setPending] = createSignal<boolean | null>(null);
-  const [status, setStatus] = createSignal<StatusMessage | null>(null);
+  const [outcome, setOutcome] = createSignal<SaveOutcome | null>(null);
 
   let active = true;
   onCleanup(() => {
     active = false;
   });
 
+  const indicatorState = (): SaveIndicatorState => {
+    if (pending() !== null) return 'saving';
+    if (outcome() === 'saved') return 'saved';
+    return 'idle';
+  };
+
   async function toggle(next: boolean) {
     if (pending() !== null) return;
-    setStatus(null);
+    setOutcome(null);
     setPending(next);
     try {
       await props.save(next);
       if (!active) return;
-      setStatus({ tone: 'status', text: props.savedText });
+      setOutcome('saved');
     } catch (error) {
       if (!active) return;
       console.error('[ProfileSection] Failed to save setting:', error);
-      setStatus({ tone: 'error', text: t('settings.save_failed') });
+      setOutcome('error');
     } finally {
       if (active) setPending(null);
     }
@@ -75,23 +82,20 @@ function SettingCheckbox(props: {
         checked={pending() ?? props.checked}
         disabled={pending() !== null}
         description={props.description}
+        trailing={
+          <SaveIndicator
+            state={indicatorState()}
+            savedLabel={props.savedText}
+          />
+        }
         onChange={(checked) => void toggle(checked)}
       >
         <span>{props.label}</span>
       </Checkbox>
-      <Show when={status()}>
-        {(status) => (
-          <p
-            role={status().tone === 'error' ? 'alert' : 'status'}
-            class={
-              status().tone === 'error'
-                ? 'm-0 text-sm text-danger'
-                : 'm-0 text-xs text-text-secondary'
-            }
-          >
-            {status().text}
-          </p>
-        )}
+      <Show when={outcome() === 'error'}>
+        <p role='alert' class='m-0 text-sm text-danger'>
+          {t('settings.save_failed')}
+        </p>
       </Show>
     </div>
   );
@@ -114,7 +118,7 @@ function ProfileForm(
   const [displayNameError, setDisplayNameError] = createSignal('');
   const [usernameError, setUsernameError] = createSignal('');
   const [savingProfile, setSavingProfile] = createSignal(false);
-  const [profileStatus, setProfileStatus] = createSignal<StatusMessage | null>(
+  const [profileOutcome, setProfileOutcome] = createSignal<SaveOutcome | null>(
     null,
   );
 
@@ -145,7 +149,7 @@ function ProfileForm(
 
     setDisplayNameError('');
     setUsernameError('');
-    setProfileStatus(null);
+    setProfileOutcome(null);
 
     const patch: OwnProfilePatch = {};
     let hasError = false;
@@ -189,7 +193,7 @@ function ProfileForm(
       if (!active || !updated) return;
       setDisplayName(updated.displayName ?? '');
       setUsername(updated.username ?? '');
-      setProfileStatus({ tone: 'status', text: t('settings.profile_saved') });
+      setProfileOutcome('saved');
     } catch (error) {
       if (!active) return;
       if ((error as { status?: number })?.status === 409) {
@@ -197,7 +201,7 @@ function ProfileForm(
         return;
       }
       console.error('[ProfileSection] Failed to update profile:', error);
-      setProfileStatus({ tone: 'error', text: t('settings.save_failed') });
+      setProfileOutcome('error');
     } finally {
       if (active) setSavingProfile(false);
     }
@@ -231,7 +235,7 @@ function ProfileForm(
         onChange={(value) => {
           setDisplayName(value);
           setDisplayNameError('');
-          setProfileStatus(null);
+          setProfileOutcome(null);
         }}
       />
       <TextField
@@ -249,7 +253,7 @@ function ProfileForm(
         onChange={(value) => {
           setUsername(value);
           setUsernameError('');
-          setProfileStatus(null);
+          setProfileOutcome(null);
         }}
       />
       <div class='flex items-center gap-3'>
@@ -261,17 +265,19 @@ function ProfileForm(
         >
           {savingProfile() ? t('shared.saving') : t('shared.save')}
         </Button>
-        <Show when={profileStatus()}>
-          {(status) => (
+        <Show when={profileOutcome()}>
+          {(outcome) => (
             <p
-              role={status().tone === 'error' ? 'alert' : 'status'}
+              role={outcome() === 'error' ? 'alert' : 'status'}
               class={
-                status().tone === 'error'
+                outcome() === 'error'
                   ? 'm-0 text-sm text-danger'
                   : 'm-0 text-sm text-text-secondary'
               }
             >
-              {status().text}
+              {outcome() === 'error'
+                ? t('settings.save_failed')
+                : t('settings.profile_saved')}
             </p>
           )}
         </Show>

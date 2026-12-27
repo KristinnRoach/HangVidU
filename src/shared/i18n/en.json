@@ -49,6 +49,7 @@
   "shared.unknown": "Unknown",
   "shared.save": "Save",
   "shared.saving": "Saving...",
+  "shared.saved": "Saved",
   "shared.loading": "Loading",
   "shared.retry": "Try again",
   "shared.dismiss": "Dismiss",

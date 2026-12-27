@@ -204,11 +204,18 @@ describe('ProfileSection', () => {
     );
   });
 
-  it('saves discoverable immediately on toggle and reverts if saving fails', async () => {
+  it('saves discoverable immediately on toggle, re-translates status on locale change, and reverts if saving fails', async () => {
     seedProfile({ discoverable: true });
-    mocks.setDiscoverable.mockImplementationOnce(async (next: boolean) => {
-      setProfile({ ...profile()!, discoverable: next });
-    });
+    let finishSave!: () => void;
+    mocks.setDiscoverable.mockImplementationOnce(
+      (next: boolean) =>
+        new Promise<void>((resolve) => {
+          finishSave = () => {
+            setProfile({ ...profile()!, discoverable: next });
+            resolve();
+          };
+        }),
+    );
 
     const onEditProfile = vi.fn();
     render(() => <AccountOverview onEditProfile={onEditProfile} />);
@@ -221,14 +228,26 @@ describe('ProfileSection', () => {
     expect(checkbox.checked).toBe(true);
 
     fireEvent.click(checkbox);
+    expect(screen.getByRole('status').getAttribute('aria-label')).toBe(
+      'Saving...',
+    );
+
+    finishSave();
     await waitFor(() =>
       expect(mocks.setDiscoverable).toHaveBeenCalledWith(false),
     );
     expect(checkbox.checked).toBe(false);
-    expect(await screen.findByRole('status')).toHaveProperty(
-      'textContent',
-      'Discovery setting saved.',
+    await waitFor(() =>
+      expect(screen.getByRole('status').textContent).toBe(
+        'Discovery setting saved.',
+      ),
     );
+
+    setLocale('is');
+    expect(screen.getByRole('status').textContent).toBe(
+      'Leitarstilling vistuð.',
+    );
+    setLocale('en');
 
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
     mocks.setDiscoverable.mockRejectedValueOnce(new Error('network down'));
@@ -237,6 +256,10 @@ describe('ProfileSection', () => {
     expect(await screen.findByRole('alert')).toHaveProperty(
       'textContent',
       "Couldn't save changes. Try again.",
+    );
+    setLocale('is');
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Ekki tókst að vista breytingar. Reyndu aftur.',
     );
     expect(checkbox.checked).toBe(false);
     errorSpy.mockRestore();
@@ -257,9 +280,10 @@ describe('ProfileSection', () => {
     expect(checkbox.checked).toBe(true);
 
     fireEvent.click(checkbox);
-    expect(await screen.findByRole('status')).toHaveProperty(
-      'textContent',
-      'Read receipt setting saved.',
+    await waitFor(() =>
+      expect(screen.getByRole('status').textContent).toBe(
+        'Read receipt setting saved.',
+      ),
     );
     expect(mocks.setShareReadReceipts).toHaveBeenCalledWith(false);
     expect(mocks.setDiscoverable).not.toHaveBeenCalled();
