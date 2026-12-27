@@ -14,8 +14,12 @@ vi.mock('../call-handshake.js', () => ({
   }),
 }));
 
-const device = (kind: MediaDeviceKind, deviceId = '', label = '') =>
-  ({ kind, deviceId, label, groupId: '' }) as MediaDeviceInfo;
+const device = (
+  kind: MediaDeviceKind,
+  deviceId = '',
+  label = '',
+  groupId = '',
+) => ({ kind, deviceId, label, groupId }) as MediaDeviceInfo;
 
 const named = [
   device('audioinput', 'default', 'Default - Desk mic'),
@@ -52,12 +56,17 @@ it('saves a chosen camera and returns to the system default', async () => {
   render(() => <CallDevicesSetting />);
   await vi.waitFor(() =>
     expect(labels('Camera')).toEqual([
-      'System default',
+      'System default (Built-in camera)',
       'Built-in camera',
       'USB camera',
     ]),
   );
-  expect(labels('Microphone')).toEqual(['System default', 'Desk mic']);
+  expect(labels('Microphone')).toEqual([
+    'System default (Desk mic)',
+    'Desk mic',
+  ]);
+
+  expect(screen.queryByRole('status')).toBeNull();
 
   fireEvent.change(select('Camera'), { target: { value: 'cam-2' } });
   expect(getPreferredDevice('videoinput')).toEqual({
@@ -65,6 +74,7 @@ it('saves a chosen camera and returns to the system default', async () => {
     label: 'USB camera',
   });
   expect(select('Camera').value).toBe('cam-2');
+  expect(screen.getByRole('status').textContent).toBe('Saved');
 
   fireEvent.change(select('Camera'), { target: { value: '' } });
   expect(getPreferredDevice('videoinput')).toBeNull();
@@ -86,7 +96,7 @@ it('marks a disconnected device but keeps it selected when the list changes', as
 
   await vi.waitFor(() =>
     expect(labels('Camera')).toEqual([
-      'System default',
+      'System default (Built-in camera)',
       'Built-in camera',
       'USB camera',
     ]),
@@ -102,6 +112,8 @@ it('does not call a device disconnected while the browser hides devices', async 
   await screen.findByRole('button', { name: 'Show devices' });
 
   expect(labels('Camera')).toEqual(['System default', 'USB camera']);
+  expect(select('Camera').disabled).toBe(false);
+  expect(select('Microphone').disabled).toBe(true);
 });
 
 it('switches the current call and reports when that fails', async () => {
@@ -130,12 +142,19 @@ it('clears an earlier failure once a newer choice works', async () => {
   await vi.waitFor(() => expect(labels('Camera')).toHaveLength(3));
 
   fireEvent.change(select('Camera'), { target: { value: 'cam-1' } });
+  expect(screen.getByRole('status').getAttribute('aria-label')).toBe(
+    'Saving...',
+  );
   fireEvent.change(select('Camera'), { target: { value: 'cam-2' } });
   failFirst(new Error('in use'));
   await screen.findByRole('alert');
+  expect(screen.getByRole('status').getAttribute('aria-label')).toBe(
+    'Saving...',
+  );
   finishSecond();
 
   await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  expect(screen.getByRole('status').textContent).toBe('Saved');
 });
 
 it('asks only for hidden kinds, then lists them and stops capturing', async () => {
@@ -147,9 +166,16 @@ it('asks only for hidden kinds, then lists them and stops capturing', async () =
   });
   render(() => <CallDevicesSetting />);
 
-  fireEvent.click(await screen.findByRole('button', { name: 'Show devices' }));
+  const showButton = await screen.findByRole('button', {
+    name: 'Show devices',
+  });
+  expect(select('Camera').disabled).toBe(true);
+  expect(select('Microphone').disabled).toBe(false);
+
+  fireEvent.click(showButton);
 
   await vi.waitFor(() => expect(labels('Camera')).toHaveLength(3));
+  expect(select('Camera').disabled).toBe(false);
   expect(getUserMedia).toHaveBeenCalledExactlyOnceWith({
     audio: false,
     video: true,
@@ -172,4 +198,31 @@ it('explains blocked access and lets the user retry', async () => {
     'access is blocked',
   );
   expect(button.disabled).toBe(false);
+});
+
+it('matches the OS default alias by groupId and truncates long default labels', async () => {
+  devices = [
+    device('audioinput', 'default', 'Sjálfgefið - USB Headset', 'grp-usb'),
+    device('audioinput', 'mic-1', 'Built-in mic', 'grp-builtin'),
+    device('audioinput', 'mic-2', 'USB Headset', 'grp-usb'),
+    device(
+      'videoinput',
+      'cam-1',
+      'Ultra Wide 4K Conference Studio Webcam Pro',
+      'grp-cam',
+    ),
+  ];
+  render(() => <CallDevicesSetting />);
+
+  await vi.waitFor(() =>
+    expect(labels('Microphone')).toEqual([
+      'System default (USB Headset)',
+      'Built-in mic',
+      'USB Headset',
+    ]),
+  );
+  expect(labels('Camera')).toEqual([
+    'System default (Ultra Wide 4K Conference St…)',
+    'Ultra Wide 4K Conference Studio Webcam Pro',
+  ]);
 });

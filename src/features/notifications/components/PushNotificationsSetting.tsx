@@ -1,6 +1,10 @@
 import { Show, createSignal, onCleanup } from 'solid-js';
 
 import Checkbox from '@components/Checkbox';
+import {
+  SaveIndicator,
+  type SaveIndicatorState,
+} from '@components/SaveIndicator';
 import { getPushNotifications } from '@push';
 import { useI18n } from '@shared/i18n';
 import { hasNativeRinger } from '@shared/native-ringer-device';
@@ -20,6 +24,7 @@ function PushToggle() {
     push.isNotificationEnabled(),
   );
   const [pending, setPending] = createSignal<boolean | null>(null);
+  const [saved, setSaved] = createSignal(false);
   const [problem, setProblem] = createSignal<
     EnableResult | 'save-failed' | null
   >(
@@ -28,10 +33,24 @@ function PushToggle() {
       : null,
   );
 
+  let active = true;
+  onCleanup(() => {
+    active = false;
+  });
+
   // Login can finish registering this device while Settings is open.
   onCleanup(
-    push.onPermissionChange(() => setEnabled(push.isNotificationEnabled())),
+    push.onPermissionChange(() => {
+      setEnabled(push.isNotificationEnabled());
+      if (pending() === null) setSaved(false);
+    }),
   );
+
+  const indicatorState = (): SaveIndicatorState => {
+    if (pending() !== null) return 'saving';
+    if (saved()) return 'saved';
+    return 'idle';
+  };
 
   const problemMessage = () => {
     const current = problem();
@@ -44,21 +63,34 @@ function PushToggle() {
   async function toggle(next: boolean) {
     if (pending() !== null) return;
     setProblem(null);
+    setSaved(false);
     setPending(next);
     try {
       if (next) {
         const result: EnableResult = await push.requestPermission();
         if (result.state === 'granted') hideEnableNotificationsPrompt();
-        else setProblem(result);
-      } else if (!(await push.optOut())) {
+        if (!active) return;
+        if (result.state === 'granted') {
+          setSaved(true);
+        } else {
+          setProblem(result);
+        }
+      } else if (await push.optOut()) {
+        if (!active) return;
+        setSaved(true);
+      } else {
+        if (!active) return;
         setProblem('save-failed');
       }
     } catch (error) {
+      if (!active) return;
       console.error('[PushNotificationsSetting] Failed to update:', error);
       setProblem('save-failed');
     } finally {
-      setEnabled(push.isNotificationEnabled());
-      setPending(null);
+      if (active) {
+        setEnabled(push.isNotificationEnabled());
+        setPending(null);
+      }
     }
   }
 
@@ -70,6 +102,7 @@ function PushToggle() {
         description={
           hasNativeRinger() ? t('settings.notifications_ringer') : undefined
         }
+        trailing={<SaveIndicator state={indicatorState()} />}
         onChange={(checked) => void toggle(checked)}
       >
         <span>{t('settings.notifications')}</span>

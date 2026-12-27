@@ -54,9 +54,9 @@ export default function Dialog(props: DialogProps) {
               event.preventDefault();
               returnFocus.focus();
             }}
-            class={`flex max-h-full flex-col gap-3 overflow-auto rounded-lg border border-border-primary bg-bg-primary p-4 text-text-primary shadow-lg outline-none ${props.wide ? 'max-w-full' : 'w-full max-w-lg'}`}
+            class={`flex max-h-full flex-col gap-3 overflow-y-auto rounded-lg border border-border-primary bg-bg-primary p-4 text-text-primary shadow-lg outline-none ${props.wide ? 'max-w-full' : 'w-full max-w-lg'}`}
           >
-            <header class='flex items-center justify-between gap-4'>
+            <header class='flex shrink-0 items-center justify-between gap-4'>
               <KDialog.Title class='m-0 min-w-0 wrap-anywhere text-lg font-semibold'>
                 {props.title}
               </KDialog.Title>
@@ -70,13 +70,15 @@ export default function Dialog(props: DialogProps) {
               </Show>
             </header>
             <Show when={props.description}>
-              <KDialog.Description class='m-0 text-sm text-text-secondary'>
+              <KDialog.Description class='m-0 shrink-0 text-sm text-text-secondary'>
                 {props.description}
               </KDialog.Description>
             </Show>
-            {props.children}
+            <div class='-mx-4 -my-1 flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 py-1 empty:hidden'>
+              {props.children}
+            </div>
             <Show when={props.footer}>
-              <footer class='flex flex-wrap justify-end gap-2'>
+              <footer class='flex shrink-0 flex-wrap justify-end gap-2'>
                 {props.footer}
               </footer>
             </Show>

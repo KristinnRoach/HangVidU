@@ -40,21 +40,50 @@ describe('PushNotificationsSetting', () => {
   });
   afterEach(cleanup);
 
-  it('turns notifications on and removes the enable prompt', async () => {
-    push.requestPermission.mockImplementation(async () => {
-      push.isNotificationEnabled.mockReturnValue(true);
-      return { state: 'granted' };
-    });
+  it('turns notifications on with inline saving/saved feedback and removes the enable prompt', async () => {
+    let finishEnable!: () => void;
+    push.requestPermission.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          finishEnable = () => {
+            push.isNotificationEnabled.mockReturnValue(true);
+            resolve({ state: 'granted' });
+          };
+        }),
+    );
     render(() => <PushNotificationsSetting />);
     expect(checkbox().checked).toBe(false);
+    expect(screen.queryByRole('status')).toBeNull();
+
+    fireEvent.click(checkbox());
+    expect(screen.getByRole('status').getAttribute('aria-label')).toBe(
+      'Saving...',
+    );
+
+    finishEnable();
+    await vi.waitFor(() => expect(checkbox().disabled).toBe(false));
+    expect(checkbox().checked).toBe(true);
+    expect(screen.getByRole('status').textContent).toBe('Saved');
+    setLocale('is');
+    expect(screen.getByRole('status').textContent).toBe('Vistað');
+    expect(inAppNotificationManager.remove).toHaveBeenCalledWith(
+      'enable-notifications',
+    );
+  });
+
+  it('shows saved feedback when turning notifications off succeeds', async () => {
+    push.isNotificationEnabled.mockReturnValue(true);
+    push.optOut.mockImplementation(async () => {
+      push.isNotificationEnabled.mockReturnValue(false);
+      return true;
+    });
+    render(() => <PushNotificationsSetting />);
 
     fireEvent.click(checkbox());
 
     await vi.waitFor(() => expect(checkbox().disabled).toBe(false));
-    expect(checkbox().checked).toBe(true);
-    expect(inAppNotificationManager.remove).toHaveBeenCalledWith(
-      'enable-notifications',
-    );
+    expect(checkbox().checked).toBe(false);
+    expect(screen.getByRole('status').textContent).toBe('Saved');
   });
 
   it('explains why turning on failed and stays off', async () => {

@@ -3,11 +3,11 @@ import { useI18n } from '@shared/i18n';
 
 import { SettingsSection } from '../SettingsSection';
 
-export function CallsSection() {
+export function CallsSection(props: { hideTitle?: boolean } = {}) {
   const { t } = useI18n();
 
   return (
-    <SettingsSection title={t('settings.calls')}>
+    <SettingsSection title={t('settings.calls')} hideTitle={props.hideTitle}>
       <CallDevicesSetting />
     </SettingsSection>
   );

@@ -5,11 +5,18 @@ import {
   createSignal,
   onCleanup,
   type Accessor,
+  type JSX,
 } from 'solid-js';
+import { User } from 'lucide-solid';
 
 import { validateUsername } from '@auth';
 import Button from '@components/Button';
 import Checkbox from '@components/Checkbox';
+import Dialog from '@components/dialogs/Dialog';
+import {
+  SaveIndicator,
+  type SaveIndicatorState,
+} from '@components/SaveIndicator';
 import { Spinner } from '@components/Spinner';
 import TextField from '@components/TextField';
 import { useI18n } from '@shared/i18n';
@@ -25,12 +32,9 @@ import {
 } from '@stores/user-profile-store';
 
 import { DISPLAY_NAME_MAX_LENGTH } from '../../../../shared/constants';
-import { SettingsSection } from '../SettingsSection';
+import { SettingsNavRow, SettingsSection } from '../SettingsSection';
 
-type StatusMessage = {
-  tone: 'status' | 'error';
-  text: string;
-};
+type SaveOutcome = 'saved' | 'error';
 
 /** A checkbox that saves on toggle and falls back to `checked` on failure. */
 function SettingCheckbox(props: {
@@ -42,25 +46,31 @@ function SettingCheckbox(props: {
 }) {
   const { t } = useI18n();
   const [pending, setPending] = createSignal<boolean | null>(null);
-  const [status, setStatus] = createSignal<StatusMessage | null>(null);
+  const [outcome, setOutcome] = createSignal<SaveOutcome | null>(null);
 
   let active = true;
   onCleanup(() => {
     active = false;
   });
 
+  const indicatorState = (): SaveIndicatorState => {
+    if (pending() !== null) return 'saving';
+    if (outcome() === 'saved') return 'saved';
+    return 'idle';
+  };
+
   async function toggle(next: boolean) {
     if (pending() !== null) return;
-    setStatus(null);
+    setOutcome(null);
     setPending(next);
     try {
       await props.save(next);
       if (!active) return;
-      setStatus({ tone: 'status', text: props.savedText });
+      setOutcome('saved');
     } catch (error) {
       if (!active) return;
       console.error('[ProfileSection] Failed to save setting:', error);
-      setStatus({ tone: 'error', text: t('settings.save_failed') });
+      setOutcome('error');
     } finally {
       if (active) setPending(null);
     }
@@ -72,29 +82,34 @@ function SettingCheckbox(props: {
         checked={pending() ?? props.checked}
         disabled={pending() !== null}
         description={props.description}
+        trailing={
+          <SaveIndicator
+            state={indicatorState()}
+            savedLabel={props.savedText}
+          />
+        }
         onChange={(checked) => void toggle(checked)}
       >
         <span>{props.label}</span>
       </Checkbox>
-      <Show when={status()}>
-        {(status) => (
-          <p
-            role={status().tone === 'error' ? 'alert' : 'status'}
-            class={
-              status().tone === 'error'
-                ? 'm-0 text-sm text-danger'
-                : 'm-0 text-xs text-text-secondary'
-            }
-          >
-            {status().text}
-          </p>
-        )}
+      <Show when={outcome() === 'error'}>
+        <p role='alert' class='m-0 text-sm text-danger'>
+          {t('settings.save_failed')}
+        </p>
       </Show>
     </div>
   );
 }
 
-function ProfileForm(props: { profile: Accessor<LoggedInUserProfile> }) {
+export type RequestLeave = (leave: () => void) => void;
+
+export type ProfileNavigation = {
+  onLeaveGuard?: (request: RequestLeave | undefined) => void;
+};
+
+function ProfileForm(
+  props: ProfileNavigation & { profile: Accessor<LoggedInUserProfile> },
+) {
   const { t } = useI18n();
   const initial = props.profile();
 
@@ -103,7 +118,7 @@ function ProfileForm(props: { profile: Accessor<LoggedInUserProfile> }) {
   const [displayNameError, setDisplayNameError] = createSignal('');
   const [usernameError, setUsernameError] = createSignal('');
   const [savingProfile, setSavingProfile] = createSignal(false);
-  const [profileStatus, setProfileStatus] = createSignal<StatusMessage | null>(
+  const [profileOutcome, setProfileOutcome] = createSignal<SaveOutcome | null>(
     null,
   );
 
@@ -120,6 +135,13 @@ function ProfileForm(props: { profile: Accessor<LoggedInUserProfile> }) {
   const usernameChanged = () =>
     usernameEditable() && username().trim().toLowerCase() !== savedUsername();
   const isDirty = () => displayNameChanged() || usernameChanged();
+  const [pendingLeave, setPendingLeave] = createSignal<() => void>();
+  props.onLeaveGuard?.((leave) => {
+    if (savingProfile()) return;
+    if (isDirty()) setPendingLeave(() => leave);
+    else leave();
+  });
+  onCleanup(() => props.onLeaveGuard?.(undefined));
 
   async function saveProfile(event: SubmitEvent) {
     event.preventDefault();
@@ -127,7 +149,7 @@ function ProfileForm(props: { profile: Accessor<LoggedInUserProfile> }) {
 
     setDisplayNameError('');
     setUsernameError('');
-    setProfileStatus(null);
+    setProfileOutcome(null);
 
     const patch: OwnProfilePatch = {};
     let hasError = false;
@@ -171,7 +193,7 @@ function ProfileForm(props: { profile: Accessor<LoggedInUserProfile> }) {
       if (!active || !updated) return;
       setDisplayName(updated.displayName ?? '');
       setUsername(updated.username ?? '');
-      setProfileStatus({ tone: 'status', text: t('settings.profile_saved') });
+      setProfileOutcome('saved');
     } catch (error) {
       if (!active) return;
       if ((error as { status?: number })?.status === 409) {
@@ -179,113 +201,188 @@ function ProfileForm(props: { profile: Accessor<LoggedInUserProfile> }) {
         return;
       }
       console.error('[ProfileSection] Failed to update profile:', error);
-      setProfileStatus({ tone: 'error', text: t('settings.save_failed') });
+      setProfileOutcome('error');
     } finally {
       if (active) setSavingProfile(false);
     }
   }
 
   return (
-    <div class='flex flex-col gap-4'>
-      <form class='flex flex-col gap-3' onSubmit={(e) => void saveProfile(e)}>
-        <TextField
-          label={t('settings.display_name')}
-          name='displayName'
-          value={displayName()}
-          maxLength={DISPLAY_NAME_MAX_LENGTH}
-          disabled={savingProfile()}
-          error={displayNameError()}
-          onChange={(value) => {
-            setDisplayName(value);
-            setDisplayNameError('');
-            setProfileStatus(null);
-          }}
-        />
-        <TextField
-          label={t('settings.username')}
-          name='username'
-          value={username()}
-          readOnly={!usernameEditable()}
-          disabled={savingProfile()}
-          autocomplete='username'
-          autocapitalize='none'
-          description={
-            usernameEditable()
-              ? undefined
-              : t('settings.username_readonly_hint')
+    <form class='flex flex-col gap-3' onSubmit={(e) => void saveProfile(e)}>
+      <Dialog
+        open={!!pendingLeave()}
+        title={t('settings.discard_title')}
+        onOpenChange={() => setPendingLeave(undefined)}
+        hideCloseButton
+        footer={
+          <>
+            <Button onClick={() => setPendingLeave(undefined)}>
+              {t('settings.keep_editing')}
+            </Button>
+            <Button variant='danger' onClick={() => pendingLeave()?.()}>
+              {t('settings.discard')}
+            </Button>
+          </>
+        }
+      />
+      <TextField
+        label={t('settings.display_name')}
+        name='displayName'
+        value={displayName()}
+        maxLength={DISPLAY_NAME_MAX_LENGTH}
+        disabled={savingProfile()}
+        error={displayNameError()}
+        onChange={(value) => {
+          setDisplayName(value);
+          setDisplayNameError('');
+          setProfileOutcome(null);
+        }}
+      />
+      <TextField
+        label={t('settings.username')}
+        name='username'
+        value={username()}
+        readOnly={!usernameEditable()}
+        disabled={savingProfile()}
+        autocomplete='username'
+        autocapitalize='none'
+        description={
+          usernameEditable() ? undefined : t('settings.username_readonly_hint')
+        }
+        error={usernameError()}
+        onChange={(value) => {
+          setUsername(value);
+          setUsernameError('');
+          setProfileOutcome(null);
+        }}
+      />
+      <div class='flex items-center gap-3'>
+        <Button
+          type='submit'
+          variant='primary'
+          loading={savingProfile()}
+          disabled={!isDirty()}
+        >
+          {t('shared.save')}
+        </Button>
+        <Show
+          when={profileOutcome() === 'error'}
+          fallback={
+            <SaveIndicator
+              state={
+                savingProfile()
+                  ? 'saving'
+                  : profileOutcome() === 'saved'
+                    ? 'saved'
+                    : 'idle'
+              }
+              savedLabel={t('settings.profile_saved')}
+            />
           }
-          error={usernameError()}
-          onChange={(value) => {
-            setUsername(value);
-            setUsernameError('');
-            setProfileStatus(null);
-          }}
-        />
-        <div class='flex items-center gap-3'>
-          <Button
-            type='submit'
-            variant='primary'
-            loading={savingProfile()}
-            disabled={!isDirty()}
-          >
-            {savingProfile() ? t('shared.saving') : t('shared.save')}
-          </Button>
-          <Show when={profileStatus()}>
-            {(status) => (
-              <p
-                role={status().tone === 'error' ? 'alert' : 'status'}
-                class={
-                  status().tone === 'error'
-                    ? 'm-0 text-sm text-danger'
-                    : 'm-0 text-sm text-text-secondary'
-                }
-              >
-                {status().text}
-              </p>
-            )}
-          </Show>
-        </div>
-      </form>
-
-      <SettingCheckbox
-        label={t('settings.discoverable')}
-        description={t('settings.discoverable_hint')}
-        savedText={t('settings.discoverable_saved')}
-        checked={props.profile().discoverable}
-        save={setDiscoverable}
-      />
-      <SettingCheckbox
-        label={t('settings.share_read_receipts')}
-        description={t('settings.share_read_receipts_hint')}
-        savedText={t('settings.share_read_receipts_saved')}
-        checked={props.profile().shareReadReceipts}
-        save={setShareReadReceipts}
-      />
-    </div>
+        >
+          <p role='alert' class='m-0 text-sm text-danger'>
+            {t('settings.save_failed')}
+          </p>
+        </Show>
+      </div>
+    </form>
   );
 }
 
-export function ProfileSection() {
+function ProfileLoadGate(props: {
+  children: (profile: Accessor<LoggedInUserProfile>) => JSX.Element;
+  fallbackClass?: string;
+}) {
   const { t } = useI18n();
   const profile = () => getLoggedInUserProfile();
 
   return (
-    <SettingsSection title={t('settings.profile')}>
-      <Switch fallback={<Spinner label={t('shared.loading')} />}>
-        <Match when={profile()}>
-          {(loaded) => <ProfileForm profile={loaded} />}
-        </Match>
-        <Match when={hasLoggedInUserProfileLoadFailed()}>
-          <div class='flex items-center gap-3'>
-            <p role='alert' class='m-0 text-sm text-danger'>
-              {t('settings.profile_load_failed')}
-            </p>
-            <Button onClick={() => retryLoggedInUserProfileLoad()}>
-              {t('shared.retry')}
-            </Button>
-          </div>
-        </Match>
-      </Switch>
+    <Switch
+      fallback={
+        <div class={props.fallbackClass}>
+          <Spinner label={t('shared.loading')} />
+        </div>
+      }
+    >
+      <Match when={profile()}>{(loaded) => props.children(loaded)}</Match>
+      <Match when={hasLoggedInUserProfileLoadFailed()}>
+        <div
+          class={`flex items-center gap-3 ${props.fallbackClass ?? ''}`.trim()}
+        >
+          <p role='alert' class='m-0 text-sm text-danger'>
+            {t('settings.profile_load_failed')}
+          </p>
+          <Button onClick={() => retryLoggedInUserProfileLoad()}>
+            {t('shared.retry')}
+          </Button>
+        </div>
+      </Match>
+    </Switch>
+  );
+}
+
+export function AccountOverview(props: {
+  onEditProfile: () => void;
+  profileButtonRef?: (el: HTMLButtonElement) => void;
+}) {
+  const { t } = useI18n();
+
+  return (
+    <ProfileLoadGate fallbackClass='px-3.5 py-3'>
+      {(loaded) => {
+        const title = () =>
+          loaded().displayName || loaded().username || t('settings.profile');
+        const subtitle = () =>
+          loaded().username
+            ? `@${loaded().username} · ${t('settings.edit_profile')}`
+            : t('settings.edit_profile');
+
+        return (
+          <>
+            <SettingsNavRow
+              ref={props.profileButtonRef}
+              icon={<User size={18} />}
+              title={title()}
+              subtitle={subtitle()}
+              onClick={props.onEditProfile}
+            />
+            <div class='px-3.5 py-3'>
+              <SettingCheckbox
+                label={t('settings.discoverable')}
+                description={t('settings.discoverable_hint')}
+                savedText={t('settings.discoverable_saved')}
+                checked={loaded().discoverable}
+                save={setDiscoverable}
+              />
+            </div>
+            <div class='px-3.5 py-3'>
+              <SettingCheckbox
+                label={t('settings.share_read_receipts')}
+                description={t('settings.share_read_receipts_hint')}
+                savedText={t('settings.share_read_receipts_saved')}
+                checked={loaded().shareReadReceipts}
+                save={setShareReadReceipts}
+              />
+            </div>
+          </>
+        );
+      }}
+    </ProfileLoadGate>
+  );
+}
+
+export function ProfileSection(
+  props: ProfileNavigation & { hideTitle?: boolean } = {},
+) {
+  const { t } = useI18n();
+
+  return (
+    <SettingsSection title={t('settings.profile')} hideTitle={props.hideTitle}>
+      <ProfileLoadGate>
+        {(loaded) => (
+          <ProfileForm profile={loaded} onLeaveGuard={props.onLeaveGuard} />
+        )}
+      </ProfileLoadGate>
     </SettingsSection>
   );
 }

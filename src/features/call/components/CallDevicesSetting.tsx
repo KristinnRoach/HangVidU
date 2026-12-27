@@ -1,6 +1,10 @@
 import { For, Show, createSignal, createUniqueId, onCleanup } from 'solid-js';
 
 import Button from '@components/Button';
+import {
+  SaveIndicator,
+  type SaveIndicatorState,
+} from '@components/SaveIndicator';
 import { useI18n } from '@shared/i18n';
 
 import { useCallHandshake } from '../call-handshake.js';
@@ -11,12 +15,54 @@ import {
   type PreferredDeviceKind,
 } from '../preferred-devices';
 
+const DEFAULT_DEVICE_LABEL_MAX = 28;
+
+function truncateLabel(label: string, max = DEFAULT_DEVICE_LABEL_MAX): string {
+  const chars = Array.from(label.trim());
+  if (chars.length <= max) return chars.join('');
+  return `${chars
+    .slice(0, max - 1)
+    .join('')
+    .trimEnd()}…`;
+}
+
+/**
+ * Resolves the physical device behind the OS default for a media kind.
+ * Chromium exposes a `deviceId: "default"` alias (sharing `groupId` with the
+ * physical device); Firefox, Safari, and video inputs list the default first.
+ */
+function findDefaultDeviceLabel(
+  devices: MediaDeviceInfo[],
+  listed: MediaDeviceInfo[],
+  kind: PreferredDeviceKind,
+): string | null {
+  if (listed.length === 0) return null;
+  const alias = devices.find(
+    (device) =>
+      device.kind === kind && device.deviceId === 'default' && device.label,
+  );
+  if (alias) {
+    const sameGroup = alias.groupId
+      ? listed.filter((device) => device.groupId === alias.groupId)
+      : [];
+    const match =
+      sameGroup.length > 0
+        ? (sameGroup.find((device) => alias.label.includes(device.label)) ??
+          sameGroup[0])
+        : listed.find((device) => alias.label.includes(device.label));
+    if (match) return match.label;
+  }
+  return listed[0]?.label ?? null;
+}
+
 function DeviceSelect(props: {
   label: string;
   kind: PreferredDeviceKind;
   devices: MediaDeviceInfo[];
+  defaultLabel: string | null;
   /** False until the browser reveals which devices are connected. */
   known: boolean;
+  saveState: SaveIndicatorState;
   onChoose: () => void;
 }) {
   const { t } = useI18n();
@@ -53,17 +99,25 @@ function DeviceSelect(props: {
 
   return (
     <div class='flex min-w-0 flex-col gap-1 text-text-secondary'>
-      <label class='text-sm' for={id}>
-        {props.label}
-      </label>
+      <div class='flex items-center justify-between gap-2'>
+        <label class='text-sm' for={id}>
+          {props.label}
+        </label>
+        <SaveIndicator state={props.saveState} />
+      </div>
       <select
         id={id}
+        disabled={options().length === 0}
         aria-describedby={disconnected() ? `${id}-hint` : undefined}
-        class='w-full min-w-0 rounded-md border border-border-primary bg-bg-primary px-2.5 py-1.5 text-sm text-text-primary focus-visible:border-primary focus-visible:outline-none'
+        class='w-full min-w-0 rounded-md border border-border-primary bg-bg-primary px-2.5 py-1.5 text-sm text-text-primary focus-visible:border-primary focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50'
         onChange={(event) => choose(event.currentTarget.value)}
       >
         <option value='' selected={!preferred()}>
-          {t('settings.device_default')}
+          {props.defaultLabel
+            ? t('settings.device_default_named', {
+                name: truncateLabel(props.defaultLabel),
+              })
+            : t('settings.device_default')}
         </option>
         <For each={options()}>
           {(device) => (
@@ -95,6 +149,27 @@ export function CallDevicesSetting() {
   const [loaded, setLoaded] = createSignal(false);
   const [requesting, setRequesting] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
+  const [saveStates, setSaveStates] = createSignal<
+    Record<PreferredDeviceKind, SaveIndicatorState>
+  >({
+    videoinput: 'idle',
+    audioinput: 'idle',
+  });
+  const applySeq: Record<PreferredDeviceKind, number> = {
+    videoinput: 0,
+    audioinput: 0,
+  };
+  let active = true;
+  onCleanup(() => {
+    active = false;
+  });
+
+  function setKindSaveState(
+    kind: PreferredDeviceKind,
+    state: SaveIndicatorState,
+  ) {
+    setSaveStates((prev) => ({ ...prev, [kind]: state }));
+  }
 
   // Browsers hide names and IDs until this page has captured media.
   const isHidden = (kind: PreferredDeviceKind) =>
@@ -141,14 +216,25 @@ export function CallDevicesSetting() {
   }
 
   async function apply(kind: PreferredDeviceKind) {
+    const seq = ++applySeq[kind];
     setError(null);
+    const activeMedia = media();
+    if (!activeMedia) {
+      setKindSaveState(kind, 'saved');
+      return;
+    }
+    setKindSaveState(kind, 'saving');
     try {
-      await media()?.applyPreferredDevice(kind);
+      await activeMedia.applyPreferredDevice(kind);
+      if (!active) return;
       // An earlier choice can fail after this one was made.
       setError(null);
+      if (applySeq[kind] === seq) setKindSaveState(kind, 'saved');
     } catch (error) {
+      if (!active) return;
       console.error('[CallDevicesSetting] Failed to switch device:', error);
       setError(error);
+      if (applySeq[kind] === seq) setKindSaveState(kind, 'idle');
     }
   }
 
@@ -162,20 +248,35 @@ export function CallDevicesSetting() {
     ),
   );
 
+  const videoDevices = () => available('videoinput');
+  const audioDevices = () => available('audioinput');
+
   return (
     <div class='flex flex-col gap-3'>
       <DeviceSelect
         label={t('settings.camera')}
         kind='videoinput'
-        devices={available('videoinput')}
+        devices={videoDevices()}
+        defaultLabel={findDefaultDeviceLabel(
+          devices(),
+          videoDevices(),
+          'videoinput',
+        )}
         known={loaded() && !isHidden('videoinput')}
+        saveState={saveStates().videoinput}
         onChoose={() => void apply('videoinput')}
       />
       <DeviceSelect
         label={t('settings.microphone')}
         kind='audioinput'
-        devices={available('audioinput')}
+        devices={audioDevices()}
+        defaultLabel={findDefaultDeviceLabel(
+          devices(),
+          audioDevices(),
+          'audioinput',
+        )}
         known={loaded() && !isHidden('audioinput')}
+        saveState={saveStates().audioinput}
         onChoose={() => void apply('audioinput')}
       />
       <Show
