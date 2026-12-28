@@ -17,6 +17,7 @@ import {
 import {
   getPreferredDevice,
   setPreferredDevice,
+  type PreferredDevice,
   type PreferredDeviceKind,
 } from '../preferred-devices';
 
@@ -33,44 +34,48 @@ function truncateLabel(label: string, max = DEFAULT_DEVICE_LABEL_MAX): string {
 
 function DeviceSelect(props: {
   label: string;
-  kind: PreferredDeviceKind;
   devices: MediaDeviceInfo[];
   defaultLabel: string | null;
   /** False until the browser reveals which devices are connected. */
   known: boolean;
+  selected: PreferredDevice | null;
   saveState: SaveIndicatorState;
-  onChoose: () => void;
+  onChoose: (device: PreferredDevice | null) => void;
+  /** Present when the choice only applies to the current call. */
+  onSaveDefault?: () => void;
 }) {
   const { t } = useI18n();
   const id = createUniqueId();
-  const [preferred, setPreferred] = createSignal(
-    getPreferredDevice(props.kind),
-  );
+  let select!: HTMLSelectElement;
 
-  // The saved device, while it is disconnected or not yet visible.
+  // The selected device, while it is disconnected or not yet visible.
   const unlisted = () => {
-    const saved = preferred();
-    return saved &&
-      !props.devices.some(({ deviceId }) => deviceId === saved.deviceId)
-      ? saved
+    const { selected } = props;
+    return selected &&
+      !props.devices.some(({ deviceId }) => deviceId === selected.deviceId)
+      ? selected
       : null;
   };
   const disconnected = () => props.known && !!unlisted();
   const options = () => {
-    const saved = unlisted();
+    const missing = unlisted();
     const listed = props.devices.map(({ deviceId, label }) => ({
       deviceId,
       label,
     }));
-    return saved ? [saved, ...listed] : listed;
+    return missing ? [missing, ...listed] : listed;
   };
 
   function choose(deviceId: string) {
-    const device =
-      options().find((option) => option.deviceId === deviceId) ?? null;
-    setPreferredDevice(props.kind, device);
-    setPreferred(device);
-    props.onChoose();
+    props.onChoose(
+      options().find((option) => option.deviceId === deviceId) ?? null,
+    );
+  }
+
+  function saveDefault() {
+    props.onSaveDefault?.();
+    // The button is gone now, so keep keyboard focus in this row.
+    select.focus();
   }
 
   return (
@@ -82,13 +87,14 @@ function DeviceSelect(props: {
         <SaveIndicator state={props.saveState} />
       </div>
       <select
+        ref={select}
         id={id}
         disabled={options().length === 0}
         aria-describedby={disconnected() ? `${id}-hint` : undefined}
         class='w-full min-w-0 rounded-md border border-border-primary bg-bg-primary px-2.5 py-1.5 text-sm text-text-primary focus-visible:border-primary focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50'
         onChange={(event) => choose(event.currentTarget.value)}
       >
-        <option value='' selected={!preferred()}>
+        <option value='' selected={!props.selected}>
           {props.defaultLabel
             ? t('settings.device_default_named', {
                 name: truncateLabel(props.defaultLabel),
@@ -99,7 +105,7 @@ function DeviceSelect(props: {
           {(device) => (
             <option
               value={device.deviceId}
-              selected={device.deviceId === preferred()?.deviceId}
+              selected={device.deviceId === props.selected?.deviceId}
             >
               {disconnected() && device === unlisted()
                 ? t('settings.device_disconnected', {
@@ -114,6 +120,11 @@ function DeviceSelect(props: {
         <p id={`${id}-hint`} class='m-0 text-xs'>
           {t('settings.device_fallback')}
         </p>
+      </Show>
+      <Show when={props.onSaveDefault}>
+        <Button class='self-start' onClick={saveDefault}>
+          {t('settings.device_save_default')}
+        </Button>
       </Show>
     </div>
   );
@@ -132,6 +143,10 @@ export function CallDevicesSetting() {
   >({
     videoinput: 'idle',
     audioinput: 'idle',
+  });
+  const [savedDefaults, setSavedDefaults] = createSignal({
+    videoinput: getPreferredDevice('videoinput'),
+    audioinput: getPreferredDevice('audioinput'),
   });
   const applySeq: Record<PreferredDeviceKind, number> = {
     videoinput: 0,
@@ -193,26 +208,38 @@ export function CallDevicesSetting() {
     }
   }
 
-  async function apply(kind: PreferredDeviceKind) {
+  function saveDefault(
+    kind: PreferredDeviceKind,
+    device: PreferredDevice | null,
+  ) {
+    setPreferredDevice(kind, device);
+    setSavedDefaults((prev) => ({ ...prev, [kind]: device }));
+    setKindSaveState(kind, 'saved');
+  }
+
+  /** Changes only the current call, or the saved default outside one. */
+  async function choose(
+    kind: PreferredDeviceKind,
+    device: PreferredDevice | null,
+  ) {
     const seq = ++applySeq[kind];
     setError(null);
     const activeMedia = media();
     if (!activeMedia) {
-      setKindSaveState(kind, 'saved');
+      saveDefault(kind, device);
       return;
     }
     setKindSaveState(kind, 'saving');
     try {
-      await activeMedia.applyPreferredDevice(kind);
-      if (!active) return;
+      await activeMedia.selectDevice(kind, device);
       // An earlier choice can fail after this one was made.
-      setError(null);
-      if (applySeq[kind] === seq) setKindSaveState(kind, 'saved');
+      if (active) setError(null);
     } catch (error) {
       if (!active) return;
       console.error('[CallDevicesSetting] Failed to switch device:', error);
       setError(error);
-      if (applySeq[kind] === seq) setKindSaveState(kind, 'idle');
+    } finally {
+      if (active && applySeq[kind] === seq) setKindSaveState(kind, 'idle');
     }
   }
 
@@ -226,41 +253,42 @@ export function CallDevicesSetting() {
     ),
   );
 
-  const videoDevices = () => available('videoinput');
-  const audioDevices = () => available('audioinput');
+  const audioLabel = () =>
+    hasAndroidAudioRoutes(available('audioinput'))
+      ? t('settings.call_audio')
+      : t('settings.microphone');
+
+  function renderSelect(kind: PreferredDeviceKind, label: () => string) {
+    const saved = () => savedDefaults()[kind];
+    const selected = () => {
+      const activeMedia = media();
+      return activeMedia ? activeMedia.selectedDevice(kind) : saved();
+    };
+    // Not while switching: that choice may still fail.
+    const canSaveDefault = () =>
+      !!media() &&
+      saveStates()[kind] !== 'saving' &&
+      selected()?.deviceId !== saved()?.deviceId;
+    return (
+      <DeviceSelect
+        label={label()}
+        devices={available(kind)}
+        defaultLabel={findDefaultDeviceLabel(devices(), available(kind), kind)}
+        known={loaded() && !isHidden(kind)}
+        selected={selected()}
+        saveState={saveStates()[kind]}
+        onChoose={(device) => void choose(kind, device)}
+        onSaveDefault={
+          canSaveDefault() ? () => saveDefault(kind, selected()) : undefined
+        }
+      />
+    );
+  }
 
   return (
     <div class='flex flex-col gap-3'>
-      <DeviceSelect
-        label={t('settings.camera')}
-        kind='videoinput'
-        devices={videoDevices()}
-        defaultLabel={findDefaultDeviceLabel(
-          devices(),
-          videoDevices(),
-          'videoinput',
-        )}
-        known={loaded() && !isHidden('videoinput')}
-        saveState={saveStates().videoinput}
-        onChoose={() => void apply('videoinput')}
-      />
-      <DeviceSelect
-        label={t(
-          hasAndroidAudioRoutes(audioDevices())
-            ? 'settings.call_audio'
-            : 'settings.microphone',
-        )}
-        kind='audioinput'
-        devices={audioDevices()}
-        defaultLabel={findDefaultDeviceLabel(
-          devices(),
-          audioDevices(),
-          'audioinput',
-        )}
-        known={loaded() && !isHidden('audioinput')}
-        saveState={saveStates().audioinput}
-        onChoose={() => void apply('audioinput')}
-      />
+      {renderSelect('videoinput', () => t('settings.camera'))}
+      {renderSelect('audioinput', audioLabel)}
       <Show
         when={isHidden('audioinput') || isHidden('videoinput')}
         fallback={

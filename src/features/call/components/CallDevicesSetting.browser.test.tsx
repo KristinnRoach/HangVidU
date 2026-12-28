@@ -1,18 +1,49 @@
+import { createSignal } from 'solid-js';
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library';
 import { afterEach, beforeEach, expect, it, vi } from 'vite-plus/test';
 
 import { setLocale } from '@shared/i18n';
 
-import { getPreferredDevice, setPreferredDevice } from '../preferred-devices';
+import {
+  getPreferredDevice,
+  setPreferredDevice,
+  type PreferredDevice,
+  type PreferredDeviceKind,
+} from '../preferred-devices';
 import { CallDevicesSetting } from './CallDevicesSetting';
 
-const applyPreferredDevice = vi.fn(async () => {});
-let inCall: boolean;
+type Selection = Record<PreferredDeviceKind, PreferredDevice | null>;
+const [callDevices, setCallDevices] = createSignal<Selection>();
+const switchDevice = vi.fn(async () => {});
+/** Selects like call media does, returning to the old device on failure. */
+const selectDevice = vi.fn(
+  async (kind: PreferredDeviceKind, device: PreferredDevice | null) => {
+    const previous = callDevices()![kind];
+    const select = (next: PreferredDevice | null) =>
+      setCallDevices((devices) => ({ ...devices!, [kind]: next }));
+    select(device);
+    try {
+      await switchDevice();
+    } catch (error) {
+      if (callDevices()![kind] === device) select(previous);
+      throw error;
+    }
+  },
+);
 vi.mock('../call-handshake.js', () => ({
   useCallHandshake: () => ({
-    media: () => (inCall ? { applyPreferredDevice } : undefined),
+    media: () =>
+      callDevices() && {
+        selectDevice,
+        selectedDevice: (kind: PreferredDeviceKind) => callDevices()![kind],
+      },
   }),
 }));
+const startCall = () =>
+  setCallDevices({
+    videoinput: getPreferredDevice('videoinput'),
+    audioinput: getPreferredDevice('audioinput'),
+  });
 
 const device = (
   kind: MediaDeviceKind,
@@ -33,14 +64,17 @@ let getUserMedia: ReturnType<typeof vi.spyOn>;
 
 const select = (name: string) =>
   screen.getByRole<HTMLSelectElement>('combobox', { name });
+const saveDefaultButton = () =>
+  screen.queryByRole('button', { name: 'Use for future calls' });
 const labels = (name: string) =>
   [...select(name).options].map((option) => option.textContent);
 
 beforeEach(() => {
   setLocale('en');
   localStorage.clear();
-  inCall = false;
-  applyPreferredDevice.mockReset();
+  setCallDevices(undefined);
+  selectDevice.mockClear();
+  switchDevice.mockReset();
   devices = named;
   vi.spyOn(navigator.mediaDevices, 'enumerateDevices').mockImplementation(
     async () => devices,
@@ -75,6 +109,7 @@ it('saves a chosen camera and returns to the system default', async () => {
   });
   expect(select('Camera').value).toBe('cam-2');
   expect(screen.getByRole('status').textContent).toBe('Saved');
+  expect(saveDefaultButton()).toBeNull();
 
   fireEvent.change(select('Camera'), { target: { value: '' } });
   expect(getPreferredDevice('videoinput')).toBeNull();
@@ -116,26 +151,74 @@ it('does not call a device disconnected while the browser hides devices', async 
   expect(select('Microphone').disabled).toBe(true);
 });
 
-it('switches the current call and reports when that fails', async () => {
-  inCall = true;
-  applyPreferredDevice.mockRejectedValueOnce(new Error('in use'));
+it('switches only the current call and reports when that fails', async () => {
+  startCall();
+  switchDevice.mockRejectedValueOnce(new Error('in use'));
   render(() => <CallDevicesSetting />);
   await vi.waitFor(() => expect(labels('Camera')).toHaveLength(3));
 
   fireEvent.change(select('Camera'), { target: { value: 'cam-2' } });
-  expect(applyPreferredDevice).toHaveBeenLastCalledWith('videoinput');
+  expect(selectDevice).toHaveBeenLastCalledWith('videoinput', {
+    deviceId: 'cam-2',
+    label: 'USB camera',
+  });
+  // A choice that may still fail cannot be saved.
+  expect(saveDefaultButton()).toBeNull();
   await screen.findByRole('alert');
+  expect(select('Camera').value).toBe('');
+  expect(saveDefaultButton()).toBeNull();
 
   fireEvent.change(select('Microphone'), { target: { value: 'mic-1' } });
-  expect(applyPreferredDevice).toHaveBeenLastCalledWith('audioinput');
+  expect(selectDevice).toHaveBeenLastCalledWith('audioinput', {
+    deviceId: 'mic-1',
+    label: 'Desk mic',
+  });
   expect(screen.queryByRole('alert')).toBeNull();
+  await vi.waitFor(() => expect(saveDefaultButton()).not.toBeNull());
+  expect(select('Microphone').value).toBe('mic-1');
+  expect(localStorage).toHaveLength(0);
+});
+
+it("saves the call's choice for future calls on request", async () => {
+  const camera = { deviceId: 'cam-2', label: 'USB camera' };
+  startCall();
+  render(() => <CallDevicesSetting />);
+  await vi.waitFor(() => expect(labels('Camera')).toHaveLength(3));
+
+  for (const saved of [camera, null]) {
+    fireEvent.change(select('Camera'), {
+      target: { value: saved?.deviceId ?? '' },
+    });
+    await vi.waitFor(() => expect(saveDefaultButton()).not.toBeNull());
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(getPreferredDevice('videoinput')).toEqual(saved ? null : camera);
+
+    fireEvent.click(saveDefaultButton()!);
+    expect(getPreferredDevice('videoinput')).toEqual(saved);
+    expect(saveDefaultButton()).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Saved');
+    expect(document.activeElement).toBe(select('Camera'));
+  }
+});
+
+it('shows the saved default again once the call ends', async () => {
+  startCall();
+  render(() => <CallDevicesSetting />);
+  await vi.waitFor(() => expect(labels('Camera')).toHaveLength(3));
+  fireEvent.change(select('Camera'), { target: { value: 'cam-2' } });
+  await vi.waitFor(() => expect(saveDefaultButton()).not.toBeNull());
+
+  setCallDevices(undefined);
+
+  expect(select('Camera').value).toBe('');
+  expect(saveDefaultButton()).toBeNull();
 });
 
 it('clears an earlier failure once a newer choice works', async () => {
-  inCall = true;
+  startCall();
   let failFirst!: (error: Error) => void;
   let finishSecond!: () => void;
-  applyPreferredDevice
+  switchDevice
     .mockReturnValueOnce(new Promise((_, reject) => (failFirst = reject)))
     .mockReturnValueOnce(new Promise((resolve) => (finishSecond = resolve)));
   render(() => <CallDevicesSetting />);
@@ -154,7 +237,8 @@ it('clears an earlier failure once a newer choice works', async () => {
   finishSecond();
 
   await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
-  expect(screen.getByRole('status').textContent).toBe('Saved');
+  expect(select('Camera').value).toBe('cam-2');
+  expect(screen.queryByRole('status')).toBeNull();
 });
 
 it('asks only for hidden kinds, then lists them and stops capturing', async () => {
