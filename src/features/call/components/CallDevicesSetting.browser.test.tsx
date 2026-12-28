@@ -293,7 +293,7 @@ it('keeps the retry button and shows an error when saving to storage fails', asy
   expect(screen.getByRole('status').textContent).toBe('Saved');
 });
 
-it('clears an earlier failure once a newer choice works', async () => {
+it('ignores a superseded failure for the same kind, but keeps another kind’s failure visible', async () => {
   startCall();
   let failFirst!: (error: Error) => void;
   let finishSecond!: () => void;
@@ -309,15 +309,31 @@ it('clears an earlier failure once a newer choice works', async () => {
   );
   fireEvent.change(select('Camera'), { target: { value: 'cam-2' } });
   failFirst(new Error('in use'));
-  await screen.findByRole('alert');
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(screen.queryByRole('alert')).toBeNull();
   expect(screen.getByRole('status').getAttribute('aria-label')).toBe(
     'Saving...',
   );
   finishSecond();
 
-  await vi.waitFor(() => expect(screen.queryByRole('alert')).toBeNull());
+  await vi.waitFor(() => expect(screen.queryByRole('status')).toBeNull());
   expect(select('Camera').value).toBe('cam-2');
-  expect(screen.queryByRole('status')).toBeNull();
+
+  // A microphone switch succeeding must not clear a camera failure.
+  let failCamera!: (error: Error) => void;
+  let finishMic!: () => void;
+  switchDevice
+    .mockReturnValueOnce(new Promise((_, reject) => (failCamera = reject)))
+    .mockReturnValueOnce(new Promise((resolve) => (finishMic = resolve)));
+  fireEvent.change(select('Camera'), { target: { value: 'cam-1' } });
+  fireEvent.change(select('Microphone'), { target: { value: 'mic-1' } });
+  failCamera(new Error('camera busy'));
+  await screen.findByRole('alert');
+  finishMic();
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(screen.queryByRole('alert')).not.toBeNull();
 });
 
 it('asks only for hidden kinds, then lists them and stops capturing', async () => {

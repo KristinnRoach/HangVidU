@@ -262,12 +262,8 @@ export function CallDevicesSetting() {
     setKindSaveState(kind, 'idle');
     try {
       await activeMedia.selectDevice(kind, device);
-      // An earlier choice can fail after this one was made.
-      if (active && media() === activeMedia && applySeq[kind] === seq) {
-        setError(null);
-      }
     } catch (error) {
-      if (!active || media() !== activeMedia) return;
+      if (!active || media() !== activeMedia || applySeq[kind] !== seq) return;
       console.error('[CallDevicesSetting] Failed to switch device:', error);
       setError(error);
     }
