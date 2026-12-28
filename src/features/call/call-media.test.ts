@@ -733,6 +733,63 @@ describe('call media', () => {
       expect(media.devicePending('audioinput')).toBe(false);
     });
 
+    it('does not let a failed System default switch roll back a newer System default choice', async () => {
+      const { media } = setup();
+      let rejectFirst!: (error: Error) => void;
+      const defaultTrack = createTrack('video');
+      getUserMedia
+        .mockReturnValueOnce(new Promise((_, reject) => (rejectFirst = reject)))
+        .mockResolvedValueOnce(createStream([defaultTrack]));
+
+      const first = media.selectDevice('videoinput', null);
+      await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+      const middle = media.selectDevice('videoinput', usbCamera);
+      const latest = media.selectDevice('videoinput', null);
+
+      rejectFirst(new Error('first default failed'));
+      await expect(first).rejects.toThrow('first default failed');
+      await Promise.all([middle, latest]);
+
+      expect(getUserMedia).toHaveBeenCalledTimes(2);
+      expect(media.selectedDevice('videoinput')).toBeNull();
+    });
+
+    it('does not let a camera flip overwrite an explicit System default chosen during the flip', async () => {
+      const { media, camera } = setup();
+      const initialDefault = createTrack('video');
+      initialDefault.getSettings = () => ({ facingMode: 'user' });
+      getUserMedia.mockResolvedValueOnce(createStream([initialDefault]));
+      await media.selectDevice('videoinput', null);
+      getUserMedia.mockClear();
+
+      let resolveFlip!: (stream: MediaStream) => void;
+      const rear = createTrack('video');
+      Object.assign(rear, { label: 'Rear camera' });
+      rear.getSettings = () => ({
+        deviceId: 'rear-camera',
+        facingMode: 'environment',
+      });
+      const defaultTrack = createTrack('video');
+      getUserMedia
+        .mockReturnValueOnce(new Promise((resolve) => (resolveFlip = resolve)))
+        .mockResolvedValueOnce(createStream([defaultTrack]));
+
+      const flipping = media.switchCamera();
+      await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+      const middle = media.selectDevice('videoinput', usbCamera);
+      const backToDefault = media.selectDevice('videoinput', null);
+
+      resolveFlip(createStream([rear]));
+      await Promise.all([flipping, middle, backToDefault]);
+
+      expect(media.selectedDevice('videoinput')).toBeNull();
+      expect(getUserMedia).toHaveBeenCalledTimes(2);
+      expect(getUserMedia.mock.calls[1]![0]!.video).not.toHaveProperty(
+        'deviceId',
+      );
+      expect(camera.stop).toHaveBeenCalledOnce();
+    });
+
     it('selects the flipped camera and keeps it when video is turned off and on', async () => {
       const { media, camera } = setup();
       camera.getSettings = () => ({ facingMode: 'user' });

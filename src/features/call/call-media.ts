@@ -50,6 +50,7 @@ export function captureCallLocalStream(
 ): Promise<MediaStream> {
   let audio: MediaTrackConstraints;
   let initial: Promise<MediaStream>;
+  const audioDevice = getPreferredDevice('audioinput');
   try {
     audio = getAudioConstraints();
     // Start synchronously so iOS keeps the request within the tap's transient
@@ -57,6 +58,7 @@ export function captureCallLocalStream(
     initial = openPreferredUserMedia(
       { video: audioOnly ? false : getVideoConstraints(), audio },
       signal,
+      { audioinput: audioDevice },
     );
   } catch (err) {
     return Promise.reject(err);
@@ -65,7 +67,9 @@ export function captureCallLocalStream(
   return initial.catch((err: unknown) => {
     const name = getMediaErrorName(err);
     if (!signal?.aborted && name && CAMERA_FALLBACK_ERRORS.has(name)) {
-      return openPreferredUserMedia({ video: false, audio }, signal);
+      return openPreferredUserMedia({ video: false, audio }, signal, {
+        audioinput: audioDevice,
+      });
     }
     throw err;
   });
@@ -700,6 +704,7 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
             ?.getAudioTracks()
             .find((track) => track.readyState === 'live')
         : undefined;
+    const rev = selectionRev.audioinput;
     const device = selectedDevice('audioinput');
     if (!track) {
       const stream = await openPreferredUserMedia(
@@ -707,7 +712,7 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
         undefined,
         { audioinput: device },
       ).catch((error: unknown) => {
-        if (hasLiveMic()) reselectOpenedDevice('audioinput', device);
+        if (hasLiveMic()) reselectOpenedDevice('audioinput', rev);
         throw error;
       });
       track = stream.getAudioTracks()[0];
@@ -739,7 +744,7 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
         else recoveredMicrophone = track;
       } else {
         track.stop();
-        if (hasLiveMic()) reselectOpenedDevice('audioinput', device);
+        if (hasLiveMic()) reselectOpenedDevice('audioinput', rev);
       }
       syncTrackState();
     }
@@ -888,7 +893,7 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
 
     const currentTrack = activeCameraTrack();
     if (!currentTrack) throw new Error('Cannot switch an inactive camera');
-    const selectedBefore = selectedDevice('videoinput');
+    const revBefore = selectionRev.videoinput;
 
     return runCameraOperation(async () => {
       const settings = currentTrack.getSettings();
@@ -952,7 +957,7 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
         // unless another one was chosen in Settings meanwhile.
         if (
           openedDevices.videoinput === device &&
-          selectedDevice('videoinput') === selectedBefore
+          selectionRev.videoinput === revBefore
         )
           setSelectedDevice('videoinput', device);
       }
@@ -1031,14 +1036,11 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
   }
 
   /**
-   * Shows the device still in use after `failed` could not replace it. Leaves a
-   * newer choice alone.
+   * Shows the device still in use after attempt `rev` could not replace it.
+   * Leaves any newer choice alone.
    */
-  function reselectOpenedDevice(
-    kind: PreferredDeviceKind,
-    failed: PreferredDevice | null,
-  ) {
-    if (selectedDevice(kind) === failed)
+  function reselectOpenedDevice(kind: PreferredDeviceKind, rev: number) {
+    if (selectionRev[kind] === rev)
       setSelectedDevice(kind, openedDevices[kind]);
   }
 
@@ -1077,7 +1079,7 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
       await replaceCamera(room, currentTrack, stream, device);
     } catch (error) {
       if (activeCameraTrack() === currentTrack)
-        reselectOpenedDevice('videoinput', device);
+        reselectOpenedDevice('videoinput', rev);
       throw error;
     } finally {
       setCameraPending(false);
