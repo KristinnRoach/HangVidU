@@ -19,7 +19,6 @@ class RingtoneManager {
     this.defaultVolume = volume ?? 0.4; // 0.0 to 1.0;
     this.currentPlayer = null;
     this.currentType = null; // 'incoming', 'outgoing', 'busy', or null
-    this.previousAudioSessionType = null;
   }
 
   /**
@@ -81,10 +80,8 @@ class RingtoneManager {
    * Play outgoing call ringtone (looped)
    * @returns {Promise<boolean>} True if playback started successfully
    */
-  async playOutgoing({ audioOnly } = {}) {
-    return this._play('outgoing', this.outgoingSrc, {
-      beforePlayback: () => this._setOutgoingAudioSession({ audioOnly }),
-    });
+  async playOutgoing() {
+    return this._play('outgoing', this.outgoingSrc);
   }
 
   /**
@@ -96,56 +93,15 @@ class RingtoneManager {
   }
 
   /**
-   * Prefer the handset/voice-call audio route for audio-only outgoing ringing
-   * when the browser exposes Audio Session controls.
-   */
-  _setOutgoingAudioSession({ audioOnly } = {}) {
-    const audioSession = globalThis.navigator?.audioSession;
-    if (!audioSession || !audioOnly) {
-      this.previousAudioSessionType = null;
-      return;
-    }
-
-    this.previousAudioSessionType = audioSession.type ?? null;
-
-    try {
-      audioSession.type = 'play-and-record';
-    } catch (err) {
-      console.warn(
-        '[Ringtone] Failed to set audio session for audio-only call',
-        err,
-      );
-      this.previousAudioSessionType = null;
-    }
-  }
-
-  _restoreAudioSession() {
-    const audioSession = globalThis.navigator?.audioSession;
-    if (!audioSession || this.previousAudioSessionType == null) {
-      this.previousAudioSessionType = null;
-      return;
-    }
-
-    try {
-      audioSession.type = this.previousAudioSessionType;
-    } catch (err) {
-      console.warn('[Ringtone] Failed to restore audio session type', err);
-    } finally {
-      this.previousAudioSessionType = null;
-    }
-  }
-
-  /**
    * Internal method to play a ringtone
    * @private
    * @param {string} type - Type of ringtone ('incoming', 'outgoing', or 'busy')
    * @param {string|string[]} src - Path or URL to audio file, or fallback list
    * @returns {Promise<boolean>}
    */
-  async _play(type, src, { loop = true, beforePlayback } = {}) {
+  async _play(type, src, { loop = true } = {}) {
     // Stop any currently playing ringtone first
     this.stop();
-    beforePlayback?.();
 
     const sources = Array.isArray(src) ? src : [src];
 
@@ -190,8 +146,6 @@ class RingtoneManager {
    * Stop the currently playing ringtone
    */
   stop() {
-    this._restoreAudioSession();
-
     if (this.currentPlayer) {
       if (import.meta.env.DEV) {
         console.log(`[Ringtone] Stopping ${this.currentType} ringtone`);
