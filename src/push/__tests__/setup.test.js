@@ -36,6 +36,8 @@ vi.mock('../push-notifications.js', () => ({
   initPushNotifications: mocks.initPushNotifications,
 }));
 
+vi.mock('../native-ringer-pairing', () => ({}));
+
 describe('push-notifications setup', () => {
   beforeEach(() => {
     vi.resetModules();
