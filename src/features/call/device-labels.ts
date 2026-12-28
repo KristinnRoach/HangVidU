@@ -22,7 +22,9 @@ import type { PreferredDeviceKind } from './preferred-devices';
  */
 export function hasAndroidAudioRoutes(devices: MediaDeviceInfo[]): boolean {
   return devices.some(
-    ({ kind, label }) => kind === 'audioinput' && label === 'Speakerphone',
+    ({ kind, label }) =>
+      kind === 'audioinput' &&
+      (label === 'Speakerphone' || label === 'Headset earpiece'),
   );
 }
 

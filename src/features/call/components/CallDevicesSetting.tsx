@@ -1,4 +1,11 @@
-import { For, Show, createSignal, createUniqueId, onCleanup } from 'solid-js';
+import {
+  For,
+  Show,
+  createEffect,
+  createSignal,
+  createUniqueId,
+  onCleanup,
+} from 'solid-js';
 
 import Button from '@components/Button';
 import {
@@ -42,7 +49,7 @@ function DeviceSelect(props: {
   saveState: SaveIndicatorState;
   onChoose: (device: PreferredDevice | null) => void;
   /** Present when the choice only applies to the current call. */
-  onSaveDefault?: () => void;
+  onSaveDefault?: () => boolean;
 }) {
   const { t } = useI18n();
   const id = createUniqueId();
@@ -70,10 +77,14 @@ function DeviceSelect(props: {
     props.onChoose(
       options().find((option) => option.deviceId === deviceId) ?? null,
     );
+    // Keep the native control synced if an immediate save fails and selected
+    // stays on the previous device.
+    const currentId = props.selected?.deviceId ?? '';
+    if (select.value !== currentId) select.value = currentId;
   }
 
   function saveDefault() {
-    props.onSaveDefault?.();
+    if (!props.onSaveDefault?.()) return;
     // The button is gone now, so keep keyboard focus in this row.
     select.focus();
   }
@@ -138,6 +149,7 @@ export function CallDevicesSetting() {
   const [loaded, setLoaded] = createSignal(false);
   const [requesting, setRequesting] = createSignal(false);
   const [error, setError] = createSignal<unknown>(null);
+  const [saveFailed, setSaveFailed] = createSignal(false);
   const [saveStates, setSaveStates] = createSignal<
     Record<PreferredDeviceKind, SaveIndicatorState>
   >({
@@ -155,6 +167,16 @@ export function CallDevicesSetting() {
   let active = true;
   onCleanup(() => {
     active = false;
+  });
+
+  // Drop feedback from an ended call when the active media instance changes.
+  createEffect(() => {
+    media();
+    applySeq.videoinput++;
+    applySeq.audioinput++;
+    setError(null);
+    setSaveFailed(false);
+    setSaveStates({ videoinput: 'idle', audioinput: 'idle' });
   });
 
   function setKindSaveState(
@@ -191,6 +213,7 @@ export function CallDevicesSetting() {
   async function showDevices() {
     setRequesting(true);
     setError(null);
+    setSaveFailed(false);
     try {
       // Only ask for hidden kinds: on iOS, capturing again can end a live track.
       const stream = await navigator.mediaDevices.getUserMedia({
@@ -211,10 +234,16 @@ export function CallDevicesSetting() {
   function saveDefault(
     kind: PreferredDeviceKind,
     device: PreferredDevice | null,
-  ) {
-    setPreferredDevice(kind, device);
+  ): boolean {
+    if (!setPreferredDevice(kind, device)) {
+      setKindSaveState(kind, 'idle');
+      setSaveFailed(true);
+      return false;
+    }
+    setSaveFailed(false);
     setSavedDefaults((prev) => ({ ...prev, [kind]: device }));
     setKindSaveState(kind, 'saved');
+    return true;
   }
 
   /** Changes only the current call, or the saved default outside one. */
@@ -224,22 +253,23 @@ export function CallDevicesSetting() {
   ) {
     const seq = ++applySeq[kind];
     setError(null);
+    setSaveFailed(false);
     const activeMedia = media();
     if (!activeMedia) {
       saveDefault(kind, device);
       return;
     }
-    setKindSaveState(kind, 'saving');
+    setKindSaveState(kind, 'idle');
     try {
       await activeMedia.selectDevice(kind, device);
       // An earlier choice can fail after this one was made.
-      if (active) setError(null);
+      if (active && media() === activeMedia && applySeq[kind] === seq) {
+        setError(null);
+      }
     } catch (error) {
-      if (!active) return;
+      if (!active || media() !== activeMedia) return;
       console.error('[CallDevicesSetting] Failed to switch device:', error);
       setError(error);
-    } finally {
-      if (active && applySeq[kind] === seq) setKindSaveState(kind, 'idle');
     }
   }
 
@@ -264,11 +294,12 @@ export function CallDevicesSetting() {
       const activeMedia = media();
       return activeMedia ? activeMedia.selectedDevice(kind) : saved();
     };
+    const switching = () => media()?.devicePending(kind) ?? false;
+    const saveState = (): SaveIndicatorState =>
+      switching() ? 'saving' : saveStates()[kind];
     // Not while switching: that choice may still fail.
     const canSaveDefault = () =>
-      !!media() &&
-      saveStates()[kind] !== 'saving' &&
-      selected()?.deviceId !== saved()?.deviceId;
+      !!media() && !switching() && selected()?.deviceId !== saved()?.deviceId;
     return (
       <DeviceSelect
         label={label()}
@@ -276,7 +307,7 @@ export function CallDevicesSetting() {
         defaultLabel={findDefaultDeviceLabel(devices(), available(kind), kind)}
         known={loaded() && !isHidden(kind)}
         selected={selected()}
-        saveState={saveStates()[kind]}
+        saveState={saveState()}
         onChoose={(device) => void choose(kind, device)}
         onSaveDefault={
           canSaveDefault() ? () => saveDefault(kind, selected()) : undefined
@@ -314,13 +345,15 @@ export function CallDevicesSetting() {
           </Button>
         </div>
       </Show>
-      <Show when={error()}>
+      <Show when={error() || saveFailed()}>
         <p role='alert' class='m-0 text-sm text-danger'>
-          {t(
-            getMediaErrorName(error()) === 'NotAllowedError'
-              ? 'call.media_error.capture.blocked'
-              : 'call.media_error.capture.generic',
-          )}
+          {saveFailed()
+            ? t('settings.save_failed')
+            : t(
+                getMediaErrorName(error()) === 'NotAllowedError'
+                  ? 'call.media_error.capture.blocked'
+                  : 'call.media_error.capture.generic',
+              )}
         </p>
       </Show>
     </div>

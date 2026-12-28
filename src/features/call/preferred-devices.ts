@@ -19,16 +19,18 @@ export function getPreferredDevice(
   }
 }
 
-/** Pass null to go back to the system default. */
+/** Pass null to go back to the system default. Returns false if storage fails. */
 export function setPreferredDevice(
   kind: PreferredDeviceKind,
   device: PreferredDevice | null,
-) {
+): boolean {
   try {
     if (device) localStorage.setItem(storageKey(kind), JSON.stringify(device));
     else localStorage.removeItem(storageKey(kind));
+    return true;
   } catch (error) {
     console.warn('[PreferredDevices] Failed to save device:', error);
+    return false;
   }
 }
 

@@ -88,3 +88,13 @@ it('ignores a corrupt saved value', () => {
 
   expect(getPreferredDevice('audioinput')).toBeNull();
 });
+
+it('returns false when saving to storage throws', () => {
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('quota exceeded');
+  });
+
+  expect(
+    setPreferredDevice('audioinput', { deviceId: 'mic', label: 'Mic' }),
+  ).toBe(false);
+});

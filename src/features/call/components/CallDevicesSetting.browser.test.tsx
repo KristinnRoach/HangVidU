@@ -13,37 +13,57 @@ import {
 import { CallDevicesSetting } from './CallDevicesSetting';
 
 type Selection = Record<PreferredDeviceKind, PreferredDevice | null>;
-const [callDevices, setCallDevices] = createSignal<Selection>();
+type MockCallMedia = {
+  selectDevice: (
+    kind: PreferredDeviceKind,
+    device: PreferredDevice | null,
+  ) => Promise<void>;
+  selectedDevice: (kind: PreferredDeviceKind) => PreferredDevice | null;
+  devicePending: (kind: PreferredDeviceKind) => boolean;
+};
+const [activeCall, setActiveCall] = createSignal<MockCallMedia>();
 const switchDevice = vi.fn(async () => {});
-/** Selects like call media does, returning to the old device on failure. */
-const selectDevice = vi.fn(
-  async (kind: PreferredDeviceKind, device: PreferredDevice | null) => {
-    const previous = callDevices()![kind];
-    const select = (next: PreferredDevice | null) =>
-      setCallDevices((devices) => ({ ...devices!, [kind]: next }));
-    select(device);
-    try {
-      await switchDevice();
-    } catch (error) {
-      if (callDevices()![kind] === device) select(previous);
-      throw error;
-    }
-  },
-);
+const selectDevice =
+  vi.fn<(kind: PreferredDeviceKind, device: PreferredDevice | null) => void>();
 vi.mock('../call-handshake.js', () => ({
   useCallHandshake: () => ({
-    media: () =>
-      callDevices() && {
-        selectDevice,
-        selectedDevice: (kind: PreferredDeviceKind) => callDevices()![kind],
-      },
+    media: activeCall,
   }),
 }));
-const startCall = () =>
-  setCallDevices({
+const startCall = () => {
+  const [callDevices, setCallDevices] = createSignal<Selection>({
     videoinput: getPreferredDevice('videoinput'),
     audioinput: getPreferredDevice('audioinput'),
   });
+  const [pending, setPending] = createSignal<
+    Record<PreferredDeviceKind, number>
+  >({
+    videoinput: 0,
+    audioinput: 0,
+  });
+  const media: MockCallMedia = {
+    selectedDevice: (kind) => callDevices()[kind],
+    devicePending: (kind) => pending()[kind] > 0,
+    selectDevice: async (kind, device) => {
+      selectDevice(kind, device);
+      const previous = callDevices()[kind];
+      const select = (next: PreferredDevice | null) =>
+        setCallDevices((devices) => ({ ...devices, [kind]: next }));
+      select(device);
+      setPending((counts) => ({ ...counts, [kind]: counts[kind] + 1 }));
+      try {
+        await switchDevice();
+      } catch (error) {
+        if (callDevices()[kind] === device) select(previous);
+        throw error;
+      } finally {
+        setPending((counts) => ({ ...counts, [kind]: counts[kind] - 1 }));
+      }
+    },
+  };
+  setActiveCall(media);
+  return media;
+};
 
 const device = (
   kind: MediaDeviceKind,
@@ -72,7 +92,7 @@ const labels = (name: string) =>
 beforeEach(() => {
   setLocale('en');
   localStorage.clear();
-  setCallDevices(undefined);
+  setActiveCall(undefined);
   selectDevice.mockClear();
   switchDevice.mockReset();
   devices = named;
@@ -208,10 +228,69 @@ it('shows the saved default again once the call ends', async () => {
   fireEvent.change(select('Camera'), { target: { value: 'cam-2' } });
   await vi.waitFor(() => expect(saveDefaultButton()).not.toBeNull());
 
-  setCallDevices(undefined);
+  setActiveCall(undefined);
 
   expect(select('Camera').value).toBe('');
   expect(saveDefaultButton()).toBeNull();
+});
+
+it('keeps a pending switch unsaveable across remounts and clears stale feedback on a new call', async () => {
+  let rejectOld!: (error: Error) => void;
+  switchDevice.mockReturnValueOnce(
+    new Promise((_, reject) => (rejectOld = reject)),
+  );
+  startCall();
+  const firstRender = render(() => <CallDevicesSetting />);
+  await vi.waitFor(() => expect(labels('Camera')).toHaveLength(3));
+
+  fireEvent.change(select('Camera'), { target: { value: 'cam-2' } });
+  expect(saveDefaultButton()).toBeNull();
+  firstRender.unmount();
+
+  // Reopening Settings while the switch is still in flight still hides Save.
+  render(() => <CallDevicesSetting />);
+  await vi.waitFor(() => expect(labels('Camera')).toHaveLength(3));
+  expect(select('Camera').value).toBe('cam-2');
+  expect(screen.getByRole('status').getAttribute('aria-label')).toBe(
+    'Saving...',
+  );
+  expect(saveDefaultButton()).toBeNull();
+
+  // Ending that call and starting another drops the old spinner and ignores late errors.
+  startCall();
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(select('Camera').value).toBe('');
+  rejectOld(new Error('old call failed'));
+  await Promise.resolve();
+  await Promise.resolve();
+  expect(screen.queryByRole('alert')).toBeNull();
+});
+
+it('keeps the retry button and shows an error when saving to storage fails', async () => {
+  startCall();
+  render(() => <CallDevicesSetting />);
+  await vi.waitFor(() => expect(labels('Camera')).toHaveLength(3));
+
+  fireEvent.change(select('Camera'), { target: { value: 'cam-2' } });
+  await vi.waitFor(() => expect(saveDefaultButton()).not.toBeNull());
+
+  const setItem = vi
+    .spyOn(Storage.prototype, 'setItem')
+    .mockImplementationOnce(() => {
+      throw new Error('storage blocked');
+    });
+  fireEvent.click(saveDefaultButton()!);
+  expect(saveDefaultButton()).not.toBeNull();
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(screen.getByRole('alert').textContent).toBe(
+    "Couldn't save changes. Try again.",
+  );
+
+  setItem.mockRestore();
+  fireEvent.click(saveDefaultButton()!);
+  expect(saveDefaultButton()).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(screen.getByRole('status').textContent).toBe('Saved');
 });
 
 it('clears an earlier failure once a newer choice works', async () => {
@@ -348,4 +427,14 @@ it('names a saved earpiece that a wired headset replaced', async () => {
   );
   expect(select('Call audio').value).toBe('Headset earpiece');
   expect(getPreferredDevice('audioinput')).toEqual(earpiece);
+});
+
+it('treats an earpiece without speakerphone as an Android call audio route', async () => {
+  devices = androidRoutes('Headset earpiece');
+  render(() => <CallDevicesSetting />);
+
+  await vi.waitFor(() =>
+    expect(labels('Call audio')).toEqual(['System default', 'Phone earpiece']),
+  );
+  expect(screen.queryByRole('combobox', { name: 'Microphone' })).toBeNull();
 });

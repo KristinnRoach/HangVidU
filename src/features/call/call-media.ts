@@ -116,6 +116,8 @@ export type CallMedia = {
   switchCamera: () => Promise<void>;
   /** The device chosen for this call, or null for the system default. */
   selectedDevice: (kind: PreferredDeviceKind) => PreferredDevice | null;
+  /** True while a device switch for `kind` is still in flight. */
+  devicePending: (kind: PreferredDeviceKind) => boolean;
   selectDevice: (
     kind: PreferredDeviceKind,
     device: PreferredDevice | null,
@@ -174,7 +176,18 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
   ) => setSelectedDevices((devices) => ({ ...devices, [kind]: device }));
   const selectionChanged = (kind: PreferredDeviceKind) =>
     selectedDevice(kind)?.deviceId !== openedDevices[kind]?.deviceId;
+  const [devicePendingCounts, setDevicePendingCounts] = createSignal({
+    audioinput: 0,
+    videoinput: 0,
+  });
+  const devicePending = (kind: PreferredDeviceKind) =>
+    devicePendingCounts()[kind] > 0;
+  const selectionRev: Record<PreferredDeviceKind, number> = {
+    audioinput: 0,
+    videoinput: 0,
+  };
   let deviceSwitch = Promise.resolve();
+  let activeCameraOp: Promise<void> | undefined;
   let recoveredMicrophone: MediaStreamTrack | undefined;
   let disposed = false;
   const [cameraOn, setCameraOn] = createSignal(false);
@@ -761,13 +774,22 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
     if (replacementError) throw replacementError;
   }
 
+  function runCameraOperation(fn: () => Promise<void>): Promise<void> {
+    setCameraPending(true);
+    const op = fn().finally(() => {
+      if (activeCameraOp === op) activeCameraOp = undefined;
+      setCameraPending(false);
+    });
+    activeCameraOp = op;
+    return op;
+  }
+
   async function setCameraEnabled(enabled: boolean) {
     if (cameraPending() || screenSharing()) return;
     const room = p2p.room();
     if (!room) throw new Error('Cannot change camera without an active room');
 
-    setCameraPending(true);
-    try {
+    return runCameraOperation(async () => {
       if (enabled) {
         await restoreMaskCamera();
       } else {
@@ -856,9 +878,7 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
       } finally {
         syncTrackState();
       }
-    } finally {
-      finishCameraChange();
-    }
+    });
   }
 
   async function switchCamera() {
@@ -870,8 +890,7 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
     if (!currentTrack) throw new Error('Cannot switch an inactive camera');
     const selectedBefore = selectedDevice('videoinput');
 
-    setCameraPending(true);
-    try {
+    return runCameraOperation(async () => {
       const settings = currentTrack.getSettings();
       const openCamera = (cameraConstraint: MediaTrackConstraints) =>
         navigator.mediaDevices.getUserMedia({
@@ -937,9 +956,7 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
         )
           setSelectedDevice('videoinput', device);
       }
-    } finally {
-      finishCameraChange();
-    }
+    });
   }
 
   async function replaceCamera(
@@ -990,26 +1007,27 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
     kind: PreferredDeviceKind,
     device: PreferredDevice | null,
   ) {
+    const rev = ++selectionRev[kind];
     setSelectedDevice(kind, device);
-    return applySelectedDevice(kind);
-  }
-
-  /** One at a time, so quick changes end on the latest choice. */
-  function applySelectedDevice(kind: PreferredDeviceKind) {
-    const change = deviceSwitch.then(
-      kind === 'audioinput' ? applySelectedMicrophone : applySelectedCamera,
-    );
+    setDevicePendingCounts((counts) => ({
+      ...counts,
+      [kind]: counts[kind] + 1,
+    }));
+    const change = deviceSwitch
+      .then(() => {
+        if (rev !== selectionRev[kind]) return;
+        return kind === 'audioinput'
+          ? applySelectedMicrophone(rev)
+          : applySelectedCamera(rev);
+      })
+      .finally(() => {
+        setDevicePendingCounts((counts) => ({
+          ...counts,
+          [kind]: counts[kind] - 1,
+        }));
+      });
     deviceSwitch = change.catch(() => {});
     return change;
-  }
-
-  /** Ends a camera toggle or flip, then applies any choice made during it. */
-  function finishCameraChange() {
-    setCameraPending(false);
-    if (!selectionChanged('videoinput')) return;
-    void applySelectedDevice('videoinput').catch((error) => {
-      console.error('[CallMedia] Failed to switch to chosen camera', error);
-    });
   }
 
   /**
@@ -1024,14 +1042,19 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
       setSelectedDevice(kind, openedDevices[kind]);
   }
 
-  async function applySelectedMicrophone() {
+  async function applySelectedMicrophone(rev: number) {
     // A recovery already in progress may have opened the previous choice.
     await activeMicRecovery?.promise.catch(() => {});
+    if (rev !== selectionRev.audioinput) return;
     if (!p2p.room() || !microphoneEnabled) return;
     await setMicEnabled(true);
   }
 
-  async function applySelectedCamera() {
+  async function applySelectedCamera(rev: number) {
+    while (activeCameraOp) {
+      await activeCameraOp.catch(() => {});
+      if (rev !== selectionRev.videoinput) return;
+    }
     const room = p2p.room();
     const currentTrack = activeCameraTrack();
     if (
@@ -1228,6 +1251,7 @@ export function createCallMedia(p2p: SolidP2PRoom): CallMedia {
     setCameraEnabled,
     switchCamera,
     selectedDevice,
+    devicePending,
     selectDevice,
     toggleScreenShare,
   };
