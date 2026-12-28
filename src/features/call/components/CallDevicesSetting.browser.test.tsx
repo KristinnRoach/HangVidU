@@ -226,3 +226,42 @@ it('matches the OS default alias by groupId and truncates long default labels', 
     'Ultra Wide 4K Conference Studio Webcam Pro',
   ]);
 });
+
+const androidRoutes = (...routes: string[]) => [
+  device('audioinput', 'default', 'Default', 'grp-default'),
+  ...routes.map((label) => device('audioinput', label, label, `grp-${label}`)),
+  device('videoinput', 'cam-1', 'camera2 1, facing front'),
+];
+
+it('offers Android audio routes as call audio without guessing the default', async () => {
+  devices = androidRoutes('Speakerphone', 'Headset earpiece');
+  render(() => <CallDevicesSetting />);
+
+  await vi.waitFor(() =>
+    expect(labels('Call audio')).toEqual([
+      'System default',
+      'Speakerphone',
+      'Phone earpiece',
+    ]),
+  );
+  expect(select('Call audio').value).toBe('');
+  expect(screen.queryByRole('combobox', { name: 'Microphone' })).toBeNull();
+});
+
+it('names a saved earpiece that a wired headset replaced', async () => {
+  const earpiece = { deviceId: 'Headset earpiece', label: 'Headset earpiece' };
+  setPreferredDevice('audioinput', earpiece);
+  devices = androidRoutes('Speakerphone', 'Wired headset');
+  render(() => <CallDevicesSetting />);
+
+  await vi.waitFor(() =>
+    expect(labels('Call audio')).toEqual([
+      'System default',
+      'Phone earpiece (not connected)',
+      'Speakerphone',
+      'Wired headset',
+    ]),
+  );
+  expect(select('Call audio').value).toBe('Headset earpiece');
+  expect(getPreferredDevice('audioinput')).toEqual(earpiece);
+});

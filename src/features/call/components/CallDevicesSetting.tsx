@@ -10,6 +10,11 @@ import { useI18n } from '@shared/i18n';
 import { useCallHandshake } from '../call-handshake.js';
 import { getMediaErrorName } from '../call-media';
 import {
+  findDefaultDeviceLabel,
+  getDeviceDisplayName,
+  hasAndroidAudioRoutes,
+} from '../device-labels';
+import {
   getPreferredDevice,
   setPreferredDevice,
   type PreferredDeviceKind,
@@ -24,35 +29,6 @@ function truncateLabel(label: string, max = DEFAULT_DEVICE_LABEL_MAX): string {
     .slice(0, max - 1)
     .join('')
     .trimEnd()}…`;
-}
-
-/**
- * Resolves the physical device behind the OS default for a media kind.
- * Chromium exposes a `deviceId: "default"` alias (sharing `groupId` with the
- * physical device); Firefox, Safari, and video inputs list the default first.
- */
-function findDefaultDeviceLabel(
-  devices: MediaDeviceInfo[],
-  listed: MediaDeviceInfo[],
-  kind: PreferredDeviceKind,
-): string | null {
-  if (listed.length === 0) return null;
-  const alias = devices.find(
-    (device) =>
-      device.kind === kind && device.deviceId === 'default' && device.label,
-  );
-  if (alias) {
-    const sameGroup = alias.groupId
-      ? listed.filter((device) => device.groupId === alias.groupId)
-      : [];
-    const match =
-      sameGroup.length > 0
-        ? (sameGroup.find((device) => alias.label.includes(device.label)) ??
-          sameGroup[0])
-        : listed.find((device) => alias.label.includes(device.label));
-    if (match) return match.label;
-  }
-  return listed[0]?.label ?? null;
 }
 
 function DeviceSelect(props: {
@@ -126,8 +102,10 @@ function DeviceSelect(props: {
               selected={device.deviceId === preferred()?.deviceId}
             >
               {disconnected() && device === unlisted()
-                ? t('settings.device_disconnected', { name: device.label })
-                : device.label}
+                ? t('settings.device_disconnected', {
+                    name: getDeviceDisplayName(device.label),
+                  })
+                : getDeviceDisplayName(device.label)}
             </option>
           )}
         </For>
@@ -267,7 +245,11 @@ export function CallDevicesSetting() {
         onChoose={() => void apply('videoinput')}
       />
       <DeviceSelect
-        label={t('settings.microphone')}
+        label={t(
+          hasAndroidAudioRoutes(audioDevices())
+            ? 'settings.call_audio'
+            : 'settings.microphone',
+        )}
         kind='audioinput'
         devices={audioDevices()}
         defaultLabel={findDefaultDeviceLabel(
