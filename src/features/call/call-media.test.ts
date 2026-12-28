@@ -21,6 +21,7 @@ import {
   FaceMaskInitializationError,
   type createFaceMask,
 } from './face-mask/face-mask';
+import { getPreferredDevice, setPreferredDevice } from './preferred-devices';
 import type { Mock } from 'vite-plus/test';
 
 type FaceMaskOptions = Parameters<typeof createFaceMask>[2];
@@ -450,9 +451,29 @@ describe('call media', () => {
     });
   });
 
-  describe('applying a device chosen in Settings', () => {
+  describe('selecting a device during a call', () => {
+    const savedMic = { deviceId: 'saved-mic', label: 'Saved mic' };
+    const savedCamera = { deviceId: 'saved-camera', label: 'Saved camera' };
+    const mic = { deviceId: 'mic', label: 'Mic' };
+    const usbCamera = { deviceId: 'usb-camera', label: 'USB camera' };
     let dispose!: () => void;
-    afterEach(() => dispose?.());
+    beforeEach(() => {
+      getUserMedia.mockReset();
+      setPreferredDevice('audioinput', savedMic);
+      setPreferredDevice('videoinput', savedCamera);
+    });
+    afterEach(() => {
+      dispose?.();
+      // The call never changes what is saved.
+      expect(getPreferredDevice('audioinput')).toEqual(savedMic);
+      expect(getPreferredDevice('videoinput')).toEqual(savedCamera);
+      localStorage.clear();
+    });
+
+    const requests = (kind: 'audio' | 'video', deviceId: string) =>
+      expect.objectContaining({
+        [kind]: expect.objectContaining({ deviceId: { exact: deviceId } }),
+      });
 
     function setup() {
       const microphone = createTrack('audio');
@@ -486,9 +507,14 @@ describe('call media', () => {
       const { media, microphone, camera, room } = setup();
       const replacement = createTrack('audio');
       getUserMedia.mockResolvedValueOnce(createStream([replacement]));
+      expect(media.selectedDevice('audioinput')).toEqual(savedMic);
 
-      await media.applyPreferredDevice('audioinput');
+      await media.selectDevice('audioinput', mic);
 
+      expect(media.selectedDevice('audioinput')).toEqual(mic);
+      expect(getUserMedia).toHaveBeenCalledExactlyOnceWith(
+        requests('audio', 'mic'),
+      );
       expect(room.setLocalTrack).toHaveBeenCalledExactlyOnceWith(
         MICROPHONE_SLOT_ID,
         replacement,
@@ -501,44 +527,87 @@ describe('call media', () => {
     it('keeps a muted microphone muted and switches on unmute', async () => {
       const { media, room } = setup();
       await media.setMicEnabled(false);
-      await media.applyPreferredDevice('audioinput');
+      await media.selectDevice('audioinput', mic);
       expect(getUserMedia).not.toHaveBeenCalled();
+      expect(media.selectedDevice('audioinput')).toEqual(mic);
 
       const replacement = createTrack('audio');
       getUserMedia.mockResolvedValueOnce(createStream([replacement]));
       await media.setMicEnabled(true);
+      expect(getUserMedia).toHaveBeenCalledExactlyOnceWith(
+        requests('audio', 'mic'),
+      );
       expect(room.setLocalTrack).toHaveBeenCalledExactlyOnceWith(
         MICROPHONE_SLOT_ID,
         replacement,
       );
     });
 
-    it('keeps the current microphone when the chosen one fails', async () => {
-      const { media, microphone } = setup();
-      getUserMedia.mockRejectedValueOnce(
-        new DOMException('in use', 'NotReadableError'),
-      );
+    it.each([false, true])(
+      'keeps the current microphone when the chosen one fails (muted first: %s)',
+      async (mutedFirst) => {
+        const { media, microphone } = setup();
+        getUserMedia.mockRejectedValueOnce(
+          new DOMException('in use', 'NotReadableError'),
+        );
+        if (mutedFirst) await media.setMicEnabled(false);
+        const selected = media.selectDevice('audioinput', mic);
+        if (mutedFirst) await selected;
 
-      await expect(media.applyPreferredDevice('audioinput')).rejects.toThrow(
-        'in use',
+        await expect(
+          mutedFirst ? media.setMicEnabled(true) : selected,
+        ).rejects.toThrow('in use');
+        expect(microphone.stop).not.toHaveBeenCalled();
+        expect(media.micOn()).toBe(true);
+        expect(media.selectedDevice('audioinput')).toEqual(savedMic);
+      },
+    );
+
+    it('retries the chosen device after a dead microphone fails to recover', async () => {
+      const { media, microphone } = setup();
+      microphone.readyState = 'ended';
+      getUserMedia.mockRejectedValueOnce(new Error('in use'));
+      await expect(media.selectDevice('audioinput', mic)).rejects.toThrow();
+      expect(media.selectedDevice('audioinput')).toEqual(mic);
+
+      getUserMedia.mockResolvedValueOnce(createStream([createTrack('audio')]));
+      await media.selectDevice('audioinput', savedMic);
+      expect(getUserMedia).toHaveBeenLastCalledWith(
+        requests('audio', 'saved-mic'),
       );
-      expect(microphone.stop).not.toHaveBeenCalled();
       expect(media.micOn()).toBe(true);
+    });
+
+    it('returns to the system default without using the saved device', async () => {
+      const { media } = setup();
+      getUserMedia.mockResolvedValueOnce(createStream([createTrack('video')]));
+
+      await media.selectDevice('videoinput', null);
+
+      expect(media.selectedDevice('videoinput')).toBeNull();
+      expect(getUserMedia.mock.calls[0]![0]!.video).not.toHaveProperty(
+        'deviceId',
+      );
     });
 
     it('ends on the latest camera after quick changes', async () => {
       const { media, camera, room } = setup();
       const first = createTrack('video');
       const second = createTrack('video');
+      let openFirst!: (stream: MediaStream) => void;
       getUserMedia
-        .mockResolvedValueOnce(createStream([first]))
+        .mockReturnValueOnce(new Promise((resolve) => (openFirst = resolve)))
         .mockResolvedValueOnce(createStream([second]));
 
-      await Promise.all([
-        media.applyPreferredDevice('videoinput'),
-        media.applyPreferredDevice('videoinput'),
-      ]);
+      const changes = [media.selectDevice('videoinput', null)];
+      await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+      changes.push(media.selectDevice('videoinput', usbCamera));
+      openFirst(createStream([first]));
+      await Promise.all(changes);
 
+      expect(getUserMedia).toHaveBeenLastCalledWith(
+        requests('video', 'usb-camera'),
+      );
       expect(room.setLocalTrack).toHaveBeenLastCalledWith(
         PRIMARY_VIDEO_SLOT_ID,
         second,
@@ -546,15 +615,204 @@ describe('call media', () => {
       expect(camera.stop).toHaveBeenCalledOnce();
       expect(first.stop).toHaveBeenCalledOnce();
       expect(second.stop).not.toHaveBeenCalled();
+      expect(media.selectedDevice('videoinput')).toEqual(usbCamera);
       expect(media.cameraPending()).toBe(false);
     });
 
-    it('does not turn on a camera that is off', async () => {
+    it('returns to the working camera only once the latest choice fails', async () => {
+      const { media, camera } = setup();
+      let failFirst!: (error: Error) => void;
+      let failSecond!: (error: Error) => void;
+      getUserMedia
+        .mockReturnValueOnce(new Promise((_, reject) => (failFirst = reject)))
+        .mockReturnValueOnce(new Promise((_, reject) => (failSecond = reject)));
+
+      const first = media.selectDevice('videoinput', {
+        deviceId: 'busy-camera',
+        label: 'Busy camera',
+      });
+      await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+      const second = media.selectDevice('videoinput', usbCamera);
+      failFirst(new Error('first in use'));
+      await expect(first).rejects.toThrow('first in use');
+      expect(media.selectedDevice('videoinput')).toEqual(usbCamera);
+
+      await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(2));
+      failSecond(new Error('second in use'));
+      await expect(second).rejects.toThrow('second in use');
+      expect(media.selectedDevice('videoinput')).toEqual(savedCamera);
+      expect(camera.stop).not.toHaveBeenCalled();
+      expect(media.cameraOn()).toBe(true);
+    });
+
+    it('uses the chosen camera when a camera that is off is turned on', async () => {
       const { media } = setup();
       await media.setCameraEnabled(false);
-      await media.applyPreferredDevice('videoinput');
+      await media.selectDevice('videoinput', usbCamera);
       expect(getUserMedia).not.toHaveBeenCalled();
       expect(media.cameraOn()).toBe(false);
+
+      getUserMedia.mockResolvedValueOnce(createStream([createTrack('video')]));
+      await media.setCameraEnabled(true);
+      expect(getUserMedia).toHaveBeenCalledExactlyOnceWith(
+        requests('video', 'usb-camera'),
+      );
+    });
+
+    it('applies a camera chosen while the previous one was turning on and reports failure', async () => {
+      const { media, room } = setup();
+      await media.setCameraEnabled(false);
+      let openSaved!: (stream: MediaStream) => void;
+      const chosen = createTrack('video');
+      getUserMedia
+        .mockReturnValueOnce(new Promise((resolve) => (openSaved = resolve)))
+        .mockResolvedValueOnce(createStream([chosen]));
+
+      const turnedOn = media.setCameraEnabled(true);
+      await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+      const selected = media.selectDevice('videoinput', usbCamera);
+      expect(media.devicePending('videoinput')).toBe(true);
+      openSaved(createStream([createTrack('video')]));
+      await Promise.all([turnedOn, selected]);
+
+      expect(media.devicePending('videoinput')).toBe(false);
+      expect(room.setLocalTrack).toHaveBeenLastCalledWith(
+        PRIMARY_VIDEO_SLOT_ID,
+        chosen,
+      );
+      expect(getUserMedia).toHaveBeenLastCalledWith(
+        requests('video', 'usb-camera'),
+      );
+
+      // A deferred choice that fails while turning the camera on rejects and reverts.
+      await media.setCameraEnabled(false);
+      const savedTrack = createTrack('video');
+      getUserMedia
+        .mockReturnValueOnce(new Promise((resolve) => (openSaved = resolve)))
+        .mockRejectedValueOnce(new Error('camera busy'));
+      const turningOnAgain = media.setCameraEnabled(true);
+      await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledTimes(3));
+      const failedSelect = media.selectDevice('videoinput', savedCamera);
+      expect(media.devicePending('videoinput')).toBe(true);
+      openSaved(createStream([savedTrack]));
+      await turningOnAgain;
+      await expect(failedSelect).rejects.toThrow('camera busy');
+      expect(media.devicePending('videoinput')).toBe(false);
+      expect(media.selectedDevice('videoinput')).toEqual(usbCamera);
+    });
+
+    it('skips superseded rapid switches so the final failure rejects', async () => {
+      const { media } = setup();
+      const firstTrack = createTrack('audio');
+      let resolveFirst!: (stream: MediaStream) => void;
+      getUserMedia
+        .mockReturnValueOnce(new Promise((resolve) => (resolveFirst = resolve)))
+        .mockRejectedValueOnce(new Error('final mic failed'));
+
+      const first = media.selectDevice('audioinput', mic);
+      await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+      const second = media.selectDevice('audioinput', {
+        deviceId: 'middle-mic',
+        label: 'Middle mic',
+      });
+      const third = media.selectDevice('audioinput', {
+        deviceId: 'final-mic',
+        label: 'Final mic',
+      });
+
+      resolveFirst(createStream([firstTrack]));
+      await first;
+      await second;
+      await expect(third).rejects.toThrow('final mic failed');
+
+      expect(getUserMedia).toHaveBeenCalledTimes(2);
+      expect(getUserMedia).toHaveBeenLastCalledWith(
+        requests('audio', 'final-mic'),
+      );
+      expect(media.selectedDevice('audioinput')).toEqual(mic);
+      expect(media.devicePending('audioinput')).toBe(false);
+    });
+
+    it('does not let a failed System default switch roll back a newer System default choice', async () => {
+      const { media } = setup();
+      let rejectFirst!: (error: Error) => void;
+      const defaultTrack = createTrack('video');
+      getUserMedia
+        .mockReturnValueOnce(new Promise((_, reject) => (rejectFirst = reject)))
+        .mockResolvedValueOnce(createStream([defaultTrack]));
+
+      const first = media.selectDevice('videoinput', null);
+      await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+      const middle = media.selectDevice('videoinput', usbCamera);
+      const latest = media.selectDevice('videoinput', null);
+
+      rejectFirst(new Error('first default failed'));
+      await expect(first).rejects.toThrow('first default failed');
+      await Promise.all([middle, latest]);
+
+      expect(getUserMedia).toHaveBeenCalledTimes(2);
+      expect(media.selectedDevice('videoinput')).toBeNull();
+    });
+
+    it('does not let a camera flip overwrite an explicit System default chosen during the flip', async () => {
+      const { media, camera } = setup();
+      const initialDefault = createTrack('video');
+      initialDefault.getSettings = () => ({ facingMode: 'user' });
+      getUserMedia.mockResolvedValueOnce(createStream([initialDefault]));
+      await media.selectDevice('videoinput', null);
+      getUserMedia.mockClear();
+
+      let resolveFlip!: (stream: MediaStream) => void;
+      const rear = createTrack('video');
+      Object.assign(rear, { label: 'Rear camera' });
+      rear.getSettings = () => ({
+        deviceId: 'rear-camera',
+        facingMode: 'environment',
+      });
+      const defaultTrack = createTrack('video');
+      getUserMedia
+        .mockReturnValueOnce(new Promise((resolve) => (resolveFlip = resolve)))
+        .mockResolvedValueOnce(createStream([defaultTrack]));
+
+      const flipping = media.switchCamera();
+      await vi.waitFor(() => expect(getUserMedia).toHaveBeenCalledOnce());
+      const middle = media.selectDevice('videoinput', usbCamera);
+      const backToDefault = media.selectDevice('videoinput', null);
+
+      resolveFlip(createStream([rear]));
+      await Promise.all([flipping, middle, backToDefault]);
+
+      expect(media.selectedDevice('videoinput')).toBeNull();
+      expect(getUserMedia).toHaveBeenCalledTimes(2);
+      expect(getUserMedia.mock.calls[1]![0]!.video).not.toHaveProperty(
+        'deviceId',
+      );
+      expect(camera.stop).toHaveBeenCalledOnce();
+    });
+
+    it('selects the flipped camera and keeps it when video is turned off and on', async () => {
+      const { media, camera } = setup();
+      camera.getSettings = () => ({ facingMode: 'user' });
+      const rear = createTrack('video');
+      Object.assign(rear, { label: 'Rear camera' });
+      rear.getSettings = () => ({
+        deviceId: 'rear-camera',
+        facingMode: 'environment',
+      });
+      getUserMedia.mockResolvedValueOnce(createStream([rear]));
+
+      await media.switchCamera();
+      expect(media.selectedDevice('videoinput')).toEqual({
+        deviceId: 'rear-camera',
+        label: 'Rear camera',
+      });
+
+      await media.setCameraEnabled(false);
+      getUserMedia.mockResolvedValueOnce(createStream([createTrack('video')]));
+      await media.setCameraEnabled(true);
+      expect(getUserMedia).toHaveBeenLastCalledWith(
+        requests('video', 'rear-camera'),
+      );
     });
 
     it('tells the other person while the system pauses the camera', async () => {

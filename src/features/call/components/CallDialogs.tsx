@@ -56,9 +56,7 @@ export function CallDialogs() {
               name: call().calleeName || t('shared.contact'),
             })}
             description={`${kind(call().audioOnly)} · ${t('call.waiting')}`}
-            ring={() =>
-              void ringtoneManager.playOutgoing({ audioOnly: call().audioOnly })
-            }
+            ring={() => void ringtoneManager.playOutgoing()}
             footer={
               <Button variant='danger' onClick={handshake.cancelOutgoing}>
                 {t('shared.cancel')}

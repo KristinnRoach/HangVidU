@@ -1,4 +1,5 @@
-// Camera and microphone chosen in Settings, saved on this device.
+// Default camera and microphone for calls, saved on this device. A call in
+// progress owns its own selection (see call-media.ts).
 
 export type PreferredDeviceKind = 'audioinput' | 'videoinput';
 /** The label lets Settings name a device that isn't connected right now. */
@@ -18,16 +19,18 @@ export function getPreferredDevice(
   }
 }
 
-/** Pass null to go back to the system default. */
+/** Pass null to go back to the system default. Returns false if storage fails. */
 export function setPreferredDevice(
   kind: PreferredDeviceKind,
   device: PreferredDevice | null,
-) {
+): boolean {
   try {
     if (device) localStorage.setItem(storageKey(kind), JSON.stringify(device));
     else localStorage.removeItem(storageKey(kind));
+    return true;
   } catch (error) {
     console.warn('[PreferredDevices] Failed to save device:', error);
+    return false;
   }
 }
 
@@ -37,18 +40,22 @@ type CaptureConstraints = {
 };
 
 /**
- * getUserMedia using the preferred devices, falling back to whatever is
- * available when a preferred device is disconnected. Calls getUserMedia
+ * getUserMedia using the given devices (the saved ones where omitted), falling
+ * back to whatever is available when one is disconnected. Calls getUserMedia
  * synchronously so iOS keeps it within the tap's user activation.
  */
 export function openPreferredUserMedia(
   constraints: CaptureConstraints,
   signal?: AbortSignal,
+  devices: Partial<Record<PreferredDeviceKind, PreferredDevice | null>> = {},
 ): Promise<MediaStream> {
-  const audioId =
-    constraints.audio && getPreferredDevice('audioinput')?.deviceId;
-  const videoId =
-    constraints.video && getPreferredDevice('videoinput')?.deviceId;
+  // Null means the system default, so only undefined falls back to the saved one.
+  const deviceIdFor = (kind: PreferredDeviceKind) => {
+    const device = devices[kind];
+    return (device === undefined ? getPreferredDevice(kind) : device)?.deviceId;
+  };
+  const audioId = constraints.audio && deviceIdFor('audioinput');
+  const videoId = constraints.video && deviceIdFor('videoinput');
   if (!audioId && !videoId) {
     return navigator.mediaDevices.getUserMedia(constraints);
   }

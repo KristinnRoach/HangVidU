@@ -40,7 +40,9 @@ const mocks = vi.hoisted(() => ({
     setMicEnabled: vi.fn<CallMedia['setMicEnabled']>(async () => {}),
     setCameraEnabled: vi.fn<CallMedia['setCameraEnabled']>(async () => {}),
     switchCamera: vi.fn<CallMedia['switchCamera']>(async () => {}),
-    applyPreferredDevice: vi.fn(async () => {}),
+    selectedDevice: () => null,
+    devicePending: () => false,
+    selectDevice: vi.fn(async () => {}),
     toggleScreenShare: vi.fn<CallMedia['toggleScreenShare']>(async () => {}),
   } satisfies CallMedia,
 }));

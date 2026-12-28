@@ -36,6 +36,21 @@ it('requests the preferred device only for the kinds being captured', async () =
   });
 });
 
+it('uses given devices over saved ones, with null for the system default', async () => {
+  setPreferredDevice('audioinput', { deviceId: 'mic', label: 'Mic' });
+  setPreferredDevice('videoinput', { deviceId: 'cam', label: 'Cam' });
+
+  await openPreferredUserMedia({ audio, video }, undefined, {
+    audioinput: null,
+    videoinput: { deviceId: 'other-cam', label: 'Other cam' },
+  });
+
+  expect(getUserMedia).toHaveBeenCalledExactlyOnceWith({
+    audio,
+    video: { ...video, deviceId: { exact: 'other-cam' } },
+  });
+});
+
 it('falls back when a preferred device is disconnected, keeping the preference', async () => {
   setPreferredDevice('audioinput', { deviceId: 'mic', label: 'Mic' });
   setPreferredDevice('videoinput', { deviceId: 'cam', label: 'Cam' });
@@ -72,4 +87,14 @@ it('ignores a corrupt saved value', () => {
   localStorage.setItem('hangvidu:preferred-device:audioinput', '{');
 
   expect(getPreferredDevice('audioinput')).toBeNull();
+});
+
+it('returns false when saving to storage throws', () => {
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('quota exceeded');
+  });
+
+  expect(
+    setPreferredDevice('audioinput', { deviceId: 'mic', label: 'Mic' }),
+  ).toBe(false);
 });
