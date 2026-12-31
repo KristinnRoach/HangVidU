@@ -5,12 +5,12 @@
   "workspaces": {
     "patterns": ["backend/cloudflare"]
   },
-  "duplicates": {
+  "duplication": {
     "minOccurrences": 3,
     "ignore": ["**/lib/**", "**/trash/**"]
   },
   "rules": {
-    "unused-dependencies": "warn"
+    "unused-dependency": "warn"
   },
   "ignoreDependencies": ["eslint-import-resolver-typescript"],
   "ignoreExports": [
