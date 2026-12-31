@@ -51,6 +51,20 @@ describe('notification click routing', () => {
     );
   });
 
+  // Web Push keeps the boolean; string-only transports send 'true'.
+  it.each([
+    [true, '&audioOnly=1'],
+    ['true', '&audioOnly=1'],
+    [undefined, ''],
+  ])('carries audio-only mode %s when accepting', (audioOnly, expected) => {
+    expect(
+      getNotificationNavigationPath(
+        { type: 'incoming_call', roomId: 'room-123', audioOnly },
+        'accept',
+      ),
+    ).toBe(`/?call=1&conversationId=room-123${expected}&accept=1`);
+  });
+
   it('carries caller metadata for incoming call notification clicks', () => {
     expect(
       getNotificationNavigationPath(

@@ -129,12 +129,12 @@ export const setup = createSingleFlightSetup({
     }
 
     // Push reacts to call facts — the call feature doesn't know push exists.
-    // Payload is the call's { calleeId, roomId, callerId, callerName }.
     const toSendArgs = (call) => ({
       targetUserId: call.calleeId,
       callInviteId: call.callInviteId,
       roomId: call.roomId,
       joinRoomId: call.joinRoomId,
+      audioOnly: call.audioOnly,
       callerId: call.callerId,
       callerName: call.callerName,
     });

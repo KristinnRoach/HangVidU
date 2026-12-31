@@ -26,20 +26,40 @@ function clearOptOut() {
   }
 }
 
-function resolveCallNotificationType(type) {
-  if (!type) {
-    return 'incoming_call';
+async function sendCallNotification(type, callData) {
+  const {
+    targetUserId,
+    callInviteId,
+    roomId,
+    joinRoomId,
+    audioOnly,
+    callerId,
+    callerName,
+  } = callData;
+
+  try {
+    await callCloudFunction('sendCallNotification', {
+      targetUserId,
+      callData: {
+        type,
+        ...(type === 'incoming_call' && {
+          callInviteId,
+          joinRoomId,
+          audioOnly,
+        }),
+        roomId,
+        callerId,
+        callerName: callerName || callerId || 'Unknown caller',
+        // Every push about one call shares this id, so later ones replace the ring.
+        notificationId: callInviteId,
+      },
+    });
+  } catch (error) {
+    console.error(
+      `[Push Notifications] Failed to send ${type} notification:`,
+      error,
+    );
   }
-
-  if (type === 'incoming_call' || type === 'missed_call') {
-    return type;
-  }
-
-  throw new Error(`Unsupported call notification type: ${type}`);
-}
-
-function isQuietPushNonDelivery(response) {
-  return response.payload?.delivered === false;
 }
 
 function urlBase64ToUint8Array(base64String) {
@@ -278,49 +298,7 @@ export class PushNotifications {
    * Sends an authenticated direct call push to one target user.
    */
   async sendIncomingCall(callData) {
-    const { targetUserId, ...notificationData } = callData || {};
-
-    try {
-      const payload = await this.formatCallNotification(notificationData);
-      const response = await callCloudFunction('sendCallNotification', {
-        targetUserId,
-        callData: payload,
-      });
-
-      if (isQuietPushNonDelivery(response)) {
-        return {
-          ok: false,
-          status: response.status,
-          reason: response.payload.reason,
-          body: response.payload,
-          targetUserId,
-          roomId: payload.roomId,
-          notificationId: payload.notificationId,
-        };
-      }
-
-      return {
-        ok: true,
-        status: response.status,
-        body: response.payload,
-        targetUserId,
-        roomId: payload.roomId,
-        notificationId: payload.notificationId,
-      };
-    } catch (error) {
-      console.error(
-        '[Push Notifications] Failed to send call notification:',
-        error,
-      );
-      return {
-        ok: false,
-        status: error.status ?? null,
-        error: error.message,
-        body: error.payload ?? null,
-        targetUserId,
-        roomId: notificationData?.roomId || null,
-      };
-    }
+    await sendCallNotification('incoming_call', callData);
   }
 
   /**
@@ -336,7 +314,7 @@ export class PushNotifications {
         .catch(() => null));
 
     try {
-      const result = await callCloudFunction('sendCallNotification', {
+      await callCloudFunction('sendCallNotification', {
         targetUserId: call.calleeId,
         excludeEndpoint: subscription?.endpoint,
         callData: {
@@ -348,10 +326,8 @@ export class PushNotifications {
           notificationId: call.callInviteId,
         },
       });
-      return { ok: true, status: result.status, body: result.payload };
     } catch (error) {
       console.warn('[Push Notifications] Failed to send call handled:', error);
-      return { ok: false, status: error.status ?? null, error: error.message };
     }
   }
 
@@ -361,51 +337,7 @@ export class PushNotifications {
    * notification.
    */
   async sendMissedCall(callData) {
-    const { targetUserId, ...notificationData } = callData || {};
-
-    try {
-      const payload = await this.formatCallNotification({
-        ...notificationData,
-        type: 'missed_call',
-      });
-      const response = await callCloudFunction('sendCallNotification', {
-        targetUserId,
-        callData: payload,
-      });
-      if (isQuietPushNonDelivery(response)) {
-        return {
-          ok: false,
-          status: response.status,
-          reason: response.payload.reason,
-          body: response.payload,
-          targetUserId,
-          roomId: payload.roomId,
-          notificationId: payload.notificationId,
-        };
-      }
-
-      return {
-        ok: true,
-        status: response.status,
-        body: response.payload,
-        targetUserId,
-        roomId: payload.roomId,
-        notificationId: payload.notificationId,
-      };
-    } catch (error) {
-      console.error(
-        '[Push Notifications] Failed to send missed call notification:',
-        error,
-      );
-      return {
-        ok: false,
-        status: error.status ?? null,
-        error: error.message,
-        body: error.payload ?? null,
-        targetUserId,
-        roomId: notificationData?.roomId || null,
-      };
-    }
+    await sendCallNotification('missed_call', callData);
   }
 
   /**
@@ -414,7 +346,14 @@ export class PushNotifications {
    * the conversation's remoteParticipantIds.
    */
   async sendMessageNotification(messageData) {
-    const { recipientIds, conversationId, ...rest } = messageData || {};
+    const {
+      recipientIds,
+      conversationId,
+      conversationKind,
+      senderId,
+      senderName,
+      messageText,
+    } = messageData || {};
 
     if (!Array.isArray(recipientIds) || recipientIds.length === 0) {
       return false;
@@ -422,21 +361,23 @@ export class PushNotifications {
     if (
       typeof conversationId !== 'string' ||
       !conversationId.trim() ||
-      typeof rest.senderId !== 'string' ||
-      !rest.senderId.trim()
+      typeof senderId !== 'string' ||
+      !senderId.trim()
     ) {
       return false;
     }
 
     try {
-      const formatted = await this.formatMessageNotification(rest);
       return await callCloudFunction('sendMessageNotification', {
         recipientIds,
         conversationId,
-        conversationKind: rest.conversationKind,
-        senderId: rest.senderId,
-        senderName: formatted.senderName,
-        messagePreview: formatted.messageText,
+        conversationKind,
+        senderId,
+        senderName: senderName || senderId,
+        messagePreview:
+          messageText?.length > 50
+            ? `${messageText.slice(0, 47)}...`
+            : messageText,
       });
     } catch (error) {
       console.error(
@@ -503,47 +444,6 @@ export class PushNotifications {
     if (ua.includes('Safari/') && !ua.includes('Chrome')) return 'Safari';
     if (ua.includes('Firefox/')) return 'Firefox';
     return 'Your browser';
-  }
-
-  async formatCallNotification(callData) {
-    const {
-      callInviteId,
-      roomId,
-      joinRoomId,
-      callerId,
-      callerName,
-      type: rawType = 'incoming_call',
-    } = callData;
-    const type = resolveCallNotificationType(rawType);
-    const callerLabel = callerName || callerId || 'Unknown caller';
-
-    return {
-      ...(type === 'incoming_call' && callInviteId ? { callInviteId } : {}),
-      ...(type === 'incoming_call' && joinRoomId ? { joinRoomId } : {}),
-      roomId,
-      callerId,
-      callerName: callerLabel,
-      // Every push about one call shares this id, so later ones replace the ring.
-      notificationId: callInviteId,
-      type,
-    };
-  }
-
-  async formatMessageNotification(messageData) {
-    const { senderId, senderName, messageText } = messageData;
-
-    const senderLabel = senderName || senderId || 'Unknown sender';
-    let displayText = messageText;
-
-    if (displayText && displayText.length > 50) {
-      displayText = displayText.substring(0, 47) + '...';
-    }
-
-    return {
-      ...messageData,
-      senderName: senderLabel,
-      messageText: displayText,
-    };
   }
 
   async ensureSubscription() {
