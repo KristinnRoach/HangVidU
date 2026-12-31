@@ -5,6 +5,7 @@
 This is a solo-maintained app. Make it easy to understand, extend, and maintain.
 
 - [Roadmap](docs/ROADMAP.md): priorities, current limitations, and decisions still open. Read before feature or structural work; ordinary fixes need no roadmap change.
+- [Glossary](GLOSSARY.md): Read GLOSSARY.md and use its terms consistently in code, comments, and replies.
 - [Code map](docs/architecture/README.md): where responsibilities live and the styling transition. Read the relevant section, then inspect the code and tests.
 - [Development](docs/dev/README.md): setup and validation. [Operations](docs/dev/OPERATIONS.md) is only needed for deployment or production checks.
 
