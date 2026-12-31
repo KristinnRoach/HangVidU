@@ -32,6 +32,8 @@ old documentation nor nearby legacy code is automatically the desired pattern.
 
 This project uses [Vite+](https://viteplus.dev/guide/) (`vp`). Commands and validation steps are in the [development guide](docs/dev/README.md).
 
+Keep the five `pnpm-workspace.yaml` catalog entries (`vite-plus`, `vite`, `vitest`, `@vitest/browser-playwright`, `@vitest/coverage-v8`) aligned when upgrading Vite+; bumping `vite-plus` alone installs duplicate Vitest copies and breaks Worker tests.
+
 Project CLIs such as `wrangler` and `firebase` are local dependencies, not global installs; run them with `vp exec <cli>` (from `backend/cloudflare` for `wrangler`).
 
 A fresh worktree needs `vp install` and `npm ci --prefix backend/firebase` before tests. Run `scripts/copy-local-files.sh` too (local env files) before running the app.
