@@ -38,10 +38,6 @@ function resolveCallNotificationType(type) {
   throw new Error(`Unsupported call notification type: ${type}`);
 }
 
-function isIncomingCallType(type) {
-  return type === 'incoming_call';
-}
-
 function isQuietPushNonDelivery(response) {
   return response.payload?.delivered === false;
 }
@@ -54,23 +50,12 @@ function urlBase64ToUint8Array(base64String) {
 }
 
 export class PushNotifications {
-  constructor(options = {}) {
+  constructor() {
     this.permissionState = 'default';
     this.isEnabled = false;
     this.subscription = null;
     this.permissionCallbacks = new Set();
-    this.notificationCallbacks = new Set();
-    this.options = {
-      enableCallNotifications: true,
-      enableMessageNotifications: true,
-      privacyMode: false,
-      autoHideSuccessMs: 6000,
-      ...options,
-    };
     this.vapidKey = import.meta.env.VITE_PUSH_VAPID_KEY;
-    if (!this.vapidKey.length) {
-      console.error('[Push Notifications] VAPID key is not set');
-    }
   }
 
   // Runtime setup used by app bootstrap. This is intentionally separate from
@@ -88,9 +73,7 @@ export class PushNotifications {
     return true;
   }
 
-  async requestPermission(options = {}) {
-    const { onGranted = null, onDenied = null, onDismissed = null } = options;
-
+  async requestPermission() {
     if (!this.isNotificationSupported()) {
       console.warn('[Push Notifications] Notifications not supported');
       return { state: 'denied', reason: 'unsupported' };
@@ -107,12 +90,10 @@ export class PushNotifications {
       if (!enabled) {
         return { state: 'error', reason: 'enable-failed', browser };
       }
-      onGranted?.();
       return { state: 'granted', browser };
     }
 
     if (before === 'denied') {
-      onDenied?.('already-denied');
       return { state: 'denied', reason: 'already-denied', browser };
     }
 
@@ -122,7 +103,6 @@ export class PushNotifications {
       });
       if (permissionStatus?.state === 'denied') {
         this.permissionState = 'denied';
-        onDenied?.('already-denied');
         return { state: 'denied', reason: 'already-denied', browser };
       }
     } catch {
@@ -152,7 +132,6 @@ export class PushNotifications {
       );
       this.permissionState = finalPermission;
       if (finalPermission === 'denied') {
-        onDenied?.('silent-block');
         return { state: 'denied', reason: 'silent-block', browser };
       }
       return { state: 'error', reason: 'permission-timeout', browser };
@@ -165,21 +144,17 @@ export class PushNotifications {
       if (!enabled) {
         return { state: 'error', reason: 'enable-failed', browser };
       }
-      onGranted?.();
       return { state: 'granted', browser };
     }
 
     if (before === 'default' && permission === 'denied') {
-      onDenied?.('silent-block');
       return { state: 'denied', reason: 'silent-block', browser };
     }
 
     if (permission === 'default') {
-      onDismissed?.();
       return { state: 'dismissed', browser };
     }
 
-    onDenied?.();
     return { state: 'denied', browser };
   }
 
@@ -299,32 +274,11 @@ export class PushNotifications {
     return false;
   }
 
-  async registerCurrentClient() {
-    return this.enable();
-  }
-
-  async unregisterCurrentClient() {
-    return this.disable();
-  }
-
   /**
    * Sends an authenticated direct call push to one target user.
    */
   async sendIncomingCall(callData) {
     const { targetUserId, ...notificationData } = callData || {};
-
-    if (!this.options.enableCallNotifications) {
-      if (import.meta.env.DEV) {
-        console.log('[Push Notifications] Call notifications disabled');
-      }
-      return {
-        ok: false,
-        status: null,
-        error: 'call-notifications-disabled',
-        targetUserId,
-        roomId: notificationData?.roomId || null,
-      };
-    }
 
     try {
       const payload = await this.formatCallNotification(notificationData);
@@ -374,10 +328,6 @@ export class PushNotifications {
    * here, so they stop ringing and replace their incoming-call notification.
    */
   async sendCallHandled({ call, response }) {
-    if (!this.options.enableCallNotifications) {
-      return { ok: false, error: 'call-notifications-disabled' };
-    }
-
     // A call can be answered before enable() has set this.subscription.
     const subscription =
       this.subscription ||
@@ -394,7 +344,7 @@ export class PushNotifications {
           callInviteId: call.callInviteId,
           roomId: call.roomId,
           callerId: call.callerId,
-          callerName: this.options.privacyMode ? 'Someone' : call.callerName,
+          callerName: call.callerName,
           notificationId: call.callInviteId,
         },
       });
@@ -412,21 +362,6 @@ export class PushNotifications {
    */
   async sendMissedCall(callData) {
     const { targetUserId, ...notificationData } = callData || {};
-
-    if (!this.options.enableCallNotifications) {
-      if (import.meta.env.DEV) {
-        console.log(
-          '[Push Notifications] Call notifications disabled (missed call masked)',
-        );
-      }
-      return {
-        ok: false,
-        status: null,
-        error: 'call-notifications-disabled',
-        targetUserId,
-        roomId: notificationData?.roomId || null,
-      };
-    }
 
     try {
       const payload = await this.formatCallNotification({
@@ -481,9 +416,6 @@ export class PushNotifications {
   async sendMessageNotification(messageData) {
     const { recipientIds, conversationId, ...rest } = messageData || {};
 
-    if (!this.options.enableMessageNotifications) {
-      return false;
-    }
     if (!Array.isArray(recipientIds) || recipientIds.length === 0) {
       return false;
     }
@@ -516,22 +448,6 @@ export class PushNotifications {
   }
 
   /**
-   * Closes visible incoming-call notifications for a room in the current client.
-   */
-  async dismissCallNotifications(roomId) {
-    if (!roomId) return;
-    const registration = await this.getServiceWorkerRegistration();
-    const notifications = await registration.getNotifications();
-    notifications
-      .filter(
-        (notification) =>
-          isIncomingCallType(notification?.data?.type) &&
-          notification?.data?.roomId === roomId,
-      )
-      .forEach((notification) => notification.close());
-  }
-
-  /**
    * Closes every notification delivered by the current service worker.
    */
   async dismissAllNotifications() {
@@ -539,34 +455,6 @@ export class PushNotifications {
     if (!registration) return;
     const notifications = await registration.getNotifications();
     notifications.forEach((notification) => notification.close());
-  }
-
-  /**
-   * Closes visible message notifications associated with one sender.
-   */
-  async dismissMessageNotifications(senderId) {
-    if (!senderId) return;
-    await this.closeNotificationsByTag(`message_${senderId}`);
-  }
-
-  handleForegroundMessage(payload) {
-    this.notificationCallbacks.forEach((callback) => {
-      try {
-        callback(payload);
-      } catch (error) {
-        console.error(
-          '[Push Notifications] Error in notification callback:',
-          error,
-        );
-      }
-    });
-  }
-
-  /**
-   * Returns whether foreground app state should suppress native push UI.
-   */
-  shouldSendNotification() {
-    return document.hidden || !document.hasFocus();
   }
 
   getPermissionState() {
@@ -592,21 +480,9 @@ export class PushNotifications {
     );
   }
 
-  updateOptions(newOptions) {
-    this.options = { ...this.options, ...newOptions };
-    if (import.meta.env.DEV) {
-      console.log('[Push Notifications] Options updated:', this.options);
-    }
-  }
-
   onPermissionChange(callback) {
     this.permissionCallbacks.add(callback);
     return () => this.permissionCallbacks.delete(callback);
-  }
-
-  onNotification(callback) {
-    this.notificationCallbacks.add(callback);
-    return () => this.notificationCallbacks.delete(callback);
   }
 
   detectBrowser() {
@@ -639,12 +515,7 @@ export class PushNotifications {
       type: rawType = 'incoming_call',
     } = callData;
     const type = resolveCallNotificationType(rawType);
-
-    let callerLabel = callerName || callerId || 'Unknown caller';
-
-    if (this.options.privacyMode) {
-      callerLabel = 'Someone';
-    }
+    const callerLabel = callerName || callerId || 'Unknown caller';
 
     return {
       ...(type === 'incoming_call' && callInviteId ? { callInviteId } : {}),
@@ -661,13 +532,10 @@ export class PushNotifications {
   async formatMessageNotification(messageData) {
     const { senderId, senderName, messageText } = messageData;
 
-    let senderLabel = senderName || senderId || 'Unknown sender';
+    const senderLabel = senderName || senderId || 'Unknown sender';
     let displayText = messageText;
 
-    if (this.options.privacyMode) {
-      senderLabel = 'Someone';
-      displayText = 'New message';
-    } else if (displayText && displayText.length > 50) {
+    if (displayText && displayText.length > 50) {
       displayText = displayText.substring(0, 47) + '...';
     }
 
@@ -714,12 +582,6 @@ export class PushNotifications {
     });
   }
 
-  async closeNotificationsByTag(tag) {
-    const registration = await this.getServiceWorkerRegistration();
-    const notifications = await registration.getNotifications({ tag });
-    notifications.forEach((notification) => notification.close());
-  }
-
   async getServiceWorkerRegistration() {
     if (!('serviceWorker' in navigator)) {
       throw new Error('Service workers are not available');
@@ -749,9 +611,9 @@ export class PushNotifications {
 
 let instance = null;
 
-export const initPushNotifications = async (options = {}) => {
+export const initPushNotifications = async () => {
   if (!instance) {
-    instance = new PushNotifications(options);
+    instance = new PushNotifications();
     try {
       await instance.initialize();
     } catch (error) {

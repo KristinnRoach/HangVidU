@@ -1,7 +1,7 @@
 # Push notifications
 
-Import through [index.js](index.js). It exports `PushNotifications`,
-`getPushNotifications`, `initPushNotifications`, and the startup `setup` function.
+Import through [index.js](index.js). It exports `getPushNotifications` and the
+startup `setup` function.
 The [client](push-notifications.js) owns permission and subscription operations.
 
 `setup` subscribes to call and conversation events and invokes the client's

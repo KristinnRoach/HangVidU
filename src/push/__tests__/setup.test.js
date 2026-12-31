@@ -31,7 +31,6 @@ vi.mock('../../shared/events/index.js', () => ({
 }));
 
 vi.mock('../push-notifications.js', () => ({
-  PushNotifications: class {},
   getPushNotifications: mocks.getPushNotifications,
   initPushNotifications: mocks.initPushNotifications,
 }));

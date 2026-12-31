@@ -7,11 +7,6 @@ import {
   vi,
 } from 'vite-plus/test';
 
-vi.mock('../../shared/events/index.js', () => ({
-  dispatchCommand: vi.fn(),
-  subscribe: vi.fn(() => () => {}),
-}));
-
 vi.mock('../cloud-functions.js', () => ({
   callCloudFunction: vi.fn(async (functionName, body) => {
     const response = await fetch(`https://example.com/${functionName ?? ''}`, {
@@ -34,13 +29,6 @@ vi.mock('../cloud-functions.js', () => ({
     }
     return { status: response.status, payload };
   }),
-}));
-
-vi.mock('../../auth/auth-setup.js', () => ({
-  auth: {},
-  initAuth: vi.fn(),
-  getLoggedInUserToken: vi.fn().mockResolvedValue('test-id-token'),
-  logAuthError: vi.fn(),
 }));
 
 import { hasNativeRinger } from '@shared/native-ringer-device';
@@ -450,25 +438,6 @@ describe('PushNotifications', () => {
     );
   });
 
-  it('dismisses call notifications by service worker tag', async () => {
-    const close = vi.fn();
-    registration.getNotifications.mockResolvedValue([
-      {
-        close,
-        data: { type: 'incoming_call', roomId: 'room-42' },
-      },
-      {
-        close: vi.fn(),
-        data: { type: 'incoming_call', roomId: 'room-other' },
-      },
-    ]);
-
-    await controller.dismissCallNotifications('room-42');
-
-    expect(registration.getNotifications).toHaveBeenCalledWith();
-    expect(close).toHaveBeenCalled();
-  });
-
   it('dismisses every delivered notification', async () => {
     const notifications = [{ close: vi.fn() }, { close: vi.fn() }];
     registration.getNotifications.mockResolvedValue(notifications);
@@ -491,9 +460,9 @@ describe('PushNotifications', () => {
   it('fails fast when no active service worker registration exists', async () => {
     navigator.serviceWorker.getRegistration.mockResolvedValue(null);
 
-    await expect(
-      controller.dismissCallNotifications('room-42'),
-    ).rejects.toThrow('No active service worker registration');
+    await expect(controller.disable()).rejects.toThrow(
+      'No active service worker registration',
+    );
   });
 
   it('disables notifications by removing the subscription and unsubscribing', async () => {
