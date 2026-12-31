@@ -35,8 +35,6 @@ Use `.browser.test.ts` (or `.tsx` for JSX) only when the test needs real browser
 ```text
 tests/
 ├── unit/           # Unit tests
-├── smoke/          # Quick smoke tests
-├── integration/    # Integration tests
 └── e2e/            # Playwright end-to-end (separate runner)
 
 src/**/*.test.{ts,tsx} # Co-located component/module tests
