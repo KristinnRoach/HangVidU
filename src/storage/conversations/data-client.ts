@@ -63,10 +63,6 @@ export interface ConversationsClient {
   /** Resolve-or-create the direct conversation with `otherUserId`; returns its opaque id. */
   resolveDirect(otherUserId: string): Promise<string>;
   list(): Promise<Array<Conversation & { members: ConversationMember[] }>>;
-  get(
-    conversationId: string,
-  ): Promise<{ conversation: Conversation; members: ConversationMember[] }>;
-  me(): Promise<{ userId: string }>;
   /** Recent messages for a conversation, oldest-first. */
   loadMessages(conversationId: string): Promise<WireMessage[]>;
   /** Send a message; resolves with the server-stored wire message. */
@@ -183,15 +179,6 @@ export function createConversationsClient(
       return request<{
         conversations: Array<Conversation & { members: ConversationMember[] }>;
       }>('GET', '/conversations').then((r) => r.conversations);
-    },
-    get(conversationId) {
-      return request(
-        'GET',
-        `/conversations/${encodeURIComponent(conversationId)}`,
-      );
-    },
-    me() {
-      return request<{ userId: string }>('GET', '/me');
     },
     loadMessages(conversationId) {
       return request<{ messages: WireMessage[] }>(

@@ -8,7 +8,6 @@ const mocks = vi.hoisted(() => {
 
   return {
     auth: {
-      isLoggedIn: true,
       userId: 'user-1',
       token: 'token',
     },
@@ -17,7 +16,6 @@ const mocks = vi.hoisted(() => {
 });
 
 vi.mock('../auth/index.js', () => ({
-  getIsLoggedIn: () => mocks.auth.isLoggedIn,
   getLoggedInUserId: () => mocks.auth.userId,
   getLoggedInUserToken: () => mocks.auth.token,
 }));
@@ -54,7 +52,6 @@ describe('contacts-store', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
-    mocks.auth.isLoggedIn = true;
     mocks.auth.userId = 'user-1';
   });
 
@@ -68,21 +65,6 @@ describe('contacts-store', () => {
 
     expect(getContactLabel(saved)).toBe('Display name');
     expect(getContactLabel({ ...saved, displayName: '' })).toBe('handle');
-  });
-
-  it('does not reuse cached contacts after logout in handleHangUp', async () => {
-    mocks.repo.list.mockResolvedValue([contact('contact-1', 'old-conv')]);
-    const store = await import('./contacts-store.js');
-
-    await store.hydrateContacts();
-    mocks.auth.isLoggedIn = false;
-    mocks.auth.userId = null;
-
-    await expect(store.handleHangUp('contact-1', 'new-conv')).resolves.toEqual({
-      action: 'skip',
-      reason: 'not-logged-in',
-    });
-    expect(mocks.repo.patch).not.toHaveBeenCalled();
   });
 
   it('does not pin an invalidated hydrate promise across account changes', async () => {

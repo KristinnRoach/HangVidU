@@ -86,34 +86,6 @@ export class AudioPlayer {
   }
 
   /**
-   * Pause the audio without resetting position
-   */
-  pause() {
-    if (!this.audio) return;
-
-    this.audio.pause();
-    this.isPlaying = false;
-  }
-
-  /**
-   * Set volume (0-1)
-   * @param {number} volume - Volume level between 0 and 1
-   */
-  setVolume(volume) {
-    if (!this.audio) return;
-
-    this.audio.volume = Math.max(0, Math.min(1, volume));
-  }
-
-  /**
-   * Get current volume (0-1)
-   * @returns {number}
-   */
-  getVolume() {
-    return this.audio?.volume ?? 0;
-  }
-
-  /**
    * Clean up resources
    * Call this when done with the player to prevent memory leaks
    */
