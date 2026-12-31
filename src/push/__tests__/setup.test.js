@@ -141,6 +141,7 @@ describe('push-notifications setup', () => {
       callerId: 'caller',
       callerName: 'Caller',
       roomId: 'room-1',
+      audioOnly: true,
     });
 
     expect(sendIncomingCall).toHaveBeenCalledWith({
@@ -149,6 +150,7 @@ describe('push-notifications setup', () => {
       callerId: 'caller',
       callerName: 'Caller',
       roomId: 'room-1',
+      audioOnly: true,
     });
   });
 

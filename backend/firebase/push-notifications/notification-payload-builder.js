@@ -85,6 +85,9 @@ function buildCallPayload(callData = {}) {
       ...(type === 'incoming_call' && callData.joinRoomId
         ? { joinRoomId: callData.joinRoomId }
         : {}),
+      ...(type === 'incoming_call' && callData.audioOnly === true
+        ? { audioOnly: true }
+        : {}),
       roomId: callData.roomId || '',
       callerId: callData.callerId || '',
       callerName: callData.callerName || 'Unknown caller',

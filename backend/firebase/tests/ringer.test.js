@@ -347,6 +347,37 @@ describe('sendCallNotification handler fan-out', () => {
     assert.equal(res.body.successCount, 1);
   });
 
+  for (const [type, audioOnly, expected] of [
+    ['incoming_call', true, true],
+    ['incoming_call', false, undefined],
+    ['incoming_call', 'true', undefined],
+    ['missed_call', true, undefined],
+  ]) {
+    it(`sends audioOnly ${expected} to Web Push and FCM for ${type} with ${JSON.stringify(audioOnly)}`, async () => {
+      const payloads = [];
+      const send = async (_userId, payload) => {
+        payloads.push(payload);
+        return { successCount: 1 };
+      };
+      const handler = createSendCallNotificationHandler({
+        verifyAuthHeader: async () => 'alice',
+        sendWebPushToUser: send,
+        sendFcmCallToUser: send,
+      });
+      const callData = { ...baseReq.body.callData, type, audioOnly };
+      await handler(
+        { ...baseReq, body: { ...baseReq.body, callData } },
+        createMockRes(),
+      );
+
+      assert.deepEqual(
+        payloads.map(({ data }) => data.audioOnly),
+        [expected, expected],
+      );
+      assert.equal(buildFcmDataMap(payloads[0]).audioOnly, expected && 'true');
+    });
+  }
+
   it('returns quiet non-delivery when neither Web Push nor FCM has targets', async () => {
     const handler = createSendCallNotificationHandler({
       verifyAuthHeader: async () => 'alice',

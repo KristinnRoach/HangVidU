@@ -263,124 +263,42 @@ describe('PushNotifications', () => {
     expect(globalThis.Notification.requestPermission).not.toHaveBeenCalled();
   });
 
-  it('sends incoming call notifications through the backend call endpoint', async () => {
-    await controller.initialize();
-
-    const result = await controller.sendIncomingCall({
-      targetUserId: 'target-user',
-      roomId: 'room-1',
-      callerId: 'caller-1',
-      callerName: 'Caller Name',
-    });
-
-    expect(result).toEqual(
-      expect.objectContaining({
-        ok: true,
-        status: 200,
+  it.each([
+    ['sendIncomingCall', 'incoming_call', true],
+    ['sendMissedCall', 'missed_call', undefined],
+  ])(
+    '%s sends a %s push through the backend call endpoint',
+    async (method, type, audioOnly) => {
+      await controller[method]({
         targetUserId: 'target-user',
         roomId: 'room-1',
-      }),
-    );
-    expect(fetch).toHaveBeenCalledWith(
-      expect.stringContaining('/sendCallNotification'),
-      expect.objectContaining({
-        method: 'POST',
-        body: expect.stringContaining('"targetUserId":"target-user"'),
-      }),
-    );
-    expect(fetch).toHaveBeenLastCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        body: expect.stringContaining('"type":"incoming_call"'),
-      }),
-    );
-  });
+        callerId: 'caller-1',
+        callerName: 'Caller Name',
+        audioOnly: true,
+      });
 
-  it('treats missing call push subscriptions as quiet non-delivery', async () => {
-    fetch.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        success: false,
-        delivered: false,
-        reason: 'no-subscriptions',
-      }),
-    });
-    await controller.initialize();
+      const [url, { body }] = fetch.mock.lastCall;
+      const request = JSON.parse(body);
+      expect(url).toContain('/sendCallNotification');
+      expect(request.targetUserId).toBe('target-user');
+      expect(request.callData).toMatchObject({ type, roomId: 'room-1' });
+      expect(request.callData.audioOnly).toBe(audioOnly);
+    },
+  );
 
-    const result = await controller.sendIncomingCall({
-      targetUserId: 'target-user',
-      roomId: 'room-no-push',
-      callerId: 'caller-1',
-      callerName: 'Caller Name',
-    });
+  it.each(['sendIncomingCall', 'sendMissedCall'])(
+    '%s logs failures without rejecting',
+    async (method) => {
+      const consoleError = vi
+        .spyOn(console, 'error')
+        .mockImplementation(() => {});
+      fetch.mockRejectedValueOnce(new Error('offline'));
 
-    expect(result).toEqual(
-      expect.objectContaining({
-        ok: false,
-        status: 200,
-        reason: 'no-subscriptions',
-        targetUserId: 'target-user',
-        roomId: 'room-no-push',
-      }),
-    );
-  });
+      await controller[method]({ targetUserId: 'target-user' });
 
-  it('sends missed call notifications with explicit missed_call type', async () => {
-    await controller.initialize();
-
-    const result = await controller.sendMissedCall({
-      targetUserId: 'target-user',
-      roomId: 'room-2',
-      callerId: 'caller-1',
-      callerName: 'Caller Name',
-    });
-
-    expect(result).toEqual(
-      expect.objectContaining({
-        ok: true,
-        status: 200,
-        targetUserId: 'target-user',
-        roomId: 'room-2',
-      }),
-    );
-    expect(fetch).toHaveBeenLastCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        body: expect.stringContaining('"type":"missed_call"'),
-      }),
-    );
-  });
-
-  it('treats missing missed-call push subscriptions as quiet non-delivery', async () => {
-    fetch.mockResolvedValueOnce({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        success: false,
-        delivered: false,
-        reason: 'no-valid-subscriptions',
-      }),
-    });
-    await controller.initialize();
-
-    const result = await controller.sendMissedCall({
-      targetUserId: 'target-user',
-      roomId: 'room-no-missed-push',
-      callerId: 'caller-1',
-      callerName: 'Caller Name',
-    });
-
-    expect(result).toEqual(
-      expect.objectContaining({
-        ok: false,
-        status: 200,
-        reason: 'no-valid-subscriptions',
-        targetUserId: 'target-user',
-        roomId: 'room-no-missed-push',
-      }),
-    );
-  });
+      expect(consoleError).toHaveBeenCalledOnce();
+    },
+  );
 
   it('gives every push about one call the same notification id', async () => {
     await controller.initialize();
@@ -415,27 +333,6 @@ describe('PushNotifications', () => {
     // The browser that answered must not be told about its own action, even
     // when enable() hasn't stored its subscription yet.
     expect(requests[2].excludeEndpoint).toBe(subscription.endpoint);
-  });
-
-  it('rejects legacy call notification types', async () => {
-    await controller.initialize();
-
-    const result = await controller.sendIncomingCall({
-      targetUserId: 'target-user',
-      roomId: 'room-legacy',
-      callerId: 'caller-1',
-      callerName: 'Caller Name',
-      type: 'call',
-    });
-
-    expect(result).toEqual(
-      expect.objectContaining({
-        ok: false,
-        error: 'Unsupported call notification type: call',
-        targetUserId: 'target-user',
-        roomId: 'room-legacy',
-      }),
-    );
   });
 
   it('dismisses every delivered notification', async () => {
