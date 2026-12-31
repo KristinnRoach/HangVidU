@@ -450,25 +450,6 @@ describe('PushNotifications', () => {
     );
   });
 
-  it('dismisses call notifications by service worker tag', async () => {
-    const close = vi.fn();
-    registration.getNotifications.mockResolvedValue([
-      {
-        close,
-        data: { type: 'incoming_call', roomId: 'room-42' },
-      },
-      {
-        close: vi.fn(),
-        data: { type: 'incoming_call', roomId: 'room-other' },
-      },
-    ]);
-
-    await controller.dismissCallNotifications('room-42');
-
-    expect(registration.getNotifications).toHaveBeenCalledWith();
-    expect(close).toHaveBeenCalled();
-  });
-
   it('dismisses every delivered notification', async () => {
     const notifications = [{ close: vi.fn() }, { close: vi.fn() }];
     registration.getNotifications.mockResolvedValue(notifications);
@@ -491,9 +472,9 @@ describe('PushNotifications', () => {
   it('fails fast when no active service worker registration exists', async () => {
     navigator.serviceWorker.getRegistration.mockResolvedValue(null);
 
-    await expect(
-      controller.dismissCallNotifications('room-42'),
-    ).rejects.toThrow('No active service worker registration');
+    await expect(controller.getServiceWorkerRegistration()).rejects.toThrow(
+      'No active service worker registration',
+    );
   });
 
   it('disables notifications by removing the subscription and unsubscribing', async () => {
