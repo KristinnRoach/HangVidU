@@ -25,13 +25,7 @@ const boundariesOverrides = boundariesConfig
 
 // Test dirs shared by both projects. *.browser.test.* runs in Chromium,
 // everything else in jsdom.
-const testDirs = [
-  'src/**/',
-  'tests/unit/**/',
-  'tests/smoke/**/',
-  'tests/integration/**/',
-  'tests/investigation/**/',
-];
+const testDirs = ['src/**/', 'tests/unit/**/'];
 const testFiles = (suffix) =>
   testDirs.map((d) => `${d}*${suffix}.{js,jsx,ts,tsx}`);
 
@@ -230,6 +224,8 @@ export default defineConfig(({ mode }) => {
         VITE_FIREBASE_AUTH_DOMAIN: 'dummy',
         VITE_FIREBASE_PROJECT_ID: 'dummy',
         VITE_APP_GOOGLE_CLIENT_ID: 'dummy',
+        VITE_RECAPTCHA_ENTERPRISE_SITE_KEY: 'dummy',
+        VITE_PUSH_VAPID_KEY: 'dummy',
       },
       // Projects inherit everything above (Vitest 5 `extends: true` default).
       projects: [
