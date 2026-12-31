@@ -144,10 +144,3 @@ export function onClickOutside(element, onClick, options = {}) {
     }
   };
 }
-
-export function onDoubleClickOutside(element, onClose, options = {}) {
-  return onClickOutside(element, onClose, {
-    ...options,
-    events: ['dblclick'],
-  });
-}

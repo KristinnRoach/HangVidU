@@ -71,22 +71,3 @@ export function isIOSOrAndroidDevice(logInfo = false) {
 
   return result;
 }
-
-// ======= Device Input/Capability Detection =======
-
-/**
- * Detect whether the current device likely supports touch input.
- *
- */
-export function supportsTouchInput() {
-  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
-    return false;
-  }
-
-  const hasTouchPoints =
-    typeof navigator.maxTouchPoints === 'number' &&
-    navigator.maxTouchPoints > 0;
-  const hasTouchEvent = 'ontouchstart' in window;
-
-  return hasTouchPoints || hasTouchEvent;
-}

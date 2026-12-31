@@ -1,5 +1,5 @@
 import { createStore } from 'solid-js/store';
-import { getIsLoggedIn, getLoggedInUserId, getLoggedInUserToken } from '@auth';
+import { getLoggedInUserId, getLoggedInUserToken } from '@auth';
 import { getHangViduApiBaseUrl } from '@infra/hangvidu-api-url.js';
 import {
   createContactsLocalStorageRepository,
@@ -66,16 +66,6 @@ export function getContactById(contactId: string): Contact | null {
   return state.byId[contactId] ?? null;
 }
 
-export function getContactByConversationId(
-  conversationId: string | null | undefined,
-): Contact | null {
-  if (!conversationId) return null;
-  for (const contact of Object.values(state.byId)) {
-    if (contact?.conversationId === conversationId) return contact;
-  }
-  return null;
-}
-
 /** Display label for a contact; null when no name is known. */
 export function getContactLabel(contact: Contact): string | null {
   return contact.displayName || contact.username || null;
@@ -103,39 +93,6 @@ export async function cacheContactConversationId(
   } catch (error) {
     logFailure('cacheContactConversationId', error, { contactId });
   }
-}
-
-export async function handleHangUp(
-  contactUserId: string,
-  conversationId: string,
-) {
-  if (!getIsLoggedIn()) {
-    return { action: 'skip' as const, reason: 'not-logged-in' };
-  }
-
-  try {
-    await hydrateContacts();
-  } catch (error) {
-    logFailure('handleHangUp.hydrate', error, {
-      contactUserId,
-      conversationId,
-    });
-    return { action: 'skip' as const, reason: 'contacts-not-ready' };
-  }
-
-  if (!getIsLoggedIn()) {
-    return { action: 'skip' as const, reason: 'not-logged-in' };
-  }
-
-  const entry = state.byId[contactUserId];
-  if (entry) {
-    if (entry.conversationId !== conversationId) {
-      await cacheContactConversationId(contactUserId, conversationId);
-    }
-    return { action: 'existing' as const };
-  }
-
-  return { action: 'prompt-save' as const };
 }
 
 // ---------- lifecycle ----------

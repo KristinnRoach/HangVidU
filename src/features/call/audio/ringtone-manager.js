@@ -22,53 +22,6 @@ class RingtoneManager {
   }
 
   /**
-   * Configure ringtone settings
-   * @param {Object} options - Configuration options
-   * @param {string} [options.incomingSrc] - Path or URL to incoming ringtone
-   * @param {string} [options.outgoingSrc] - Path or URL to outgoing ringtone
-   * @param {string} [options.busySrc] - Path or URL to busy tone
-   * @param {number} [options.volume] - Volume level (0.0 to 1.0)
-   */
-  configure({ incomingSrc, outgoingSrc, busySrc, volume } = {}) {
-    if (incomingSrc !== undefined) this.incomingSrc = incomingSrc;
-    if (outgoingSrc !== undefined) this.outgoingSrc = outgoingSrc;
-    if (busySrc !== undefined) this.busySrc = busySrc;
-    if (volume !== undefined) this.defaultVolume = volume;
-  }
-
-  /**
-   * Set incoming ringtone from URL or path
-   * @param {string} url - URL or path to audio file
-   */
-  setIncomingRingtone(url) {
-    this.incomingSrc = url;
-  }
-
-  /**
-   * Set outgoing ringtone from URL or path
-   * @param {string} url - URL or path to audio file
-   */
-  setOutgoingRingtone(url) {
-    this.outgoingSrc = url;
-  }
-
-  /**
-   * Set busy tone from URL or path
-   * @param {string} url - URL or path to audio file
-   */
-  setBusyRingtone(url) {
-    this.busySrc = url;
-  }
-
-  /**
-   * Set ringtone volume
-   * @param {number} volume - Volume level (0.0 to 1.0)
-   */
-  setVolume(volume) {
-    this.defaultVolume = Math.max(0, Math.min(1, volume));
-  }
-
-  /**
    * Play incoming call ringtone (looped)
    * @returns {Promise<boolean>} True if playback started successfully
    */
@@ -155,22 +108,6 @@ class RingtoneManager {
       this.currentPlayer = null;
       this.currentType = null;
     }
-  }
-
-  /**
-   * Check if a ringtone is currently playing
-   * @returns {boolean}
-   */
-  isPlaying() {
-    return this.currentPlayer?.isPlaying ?? false;
-  }
-
-  /**
-   * Get the type of currently playing ringtone
-   * @returns {string|null} 'incoming', 'outgoing', 'busy', or null
-   */
-  getCurrentType() {
-    return this.currentType;
   }
 }
 

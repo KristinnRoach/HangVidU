@@ -16,20 +16,8 @@ import { devDebug } from '@shared/utils/dev/dev-utils.js';
 import { getLocale, t } from '@shared/i18n/index.js';
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_APP_GOOGLE_CLIENT_ID;
-const oneTapCallbacks = new Set();
 let oneTapInitialized = false;
 let initOneTapPromise = null;
-
-function notifyOneTapStatus(status) {
-  devDebug('[ONE TAP] Notifying status:', status, 'to', oneTapCallbacks.size);
-  oneTapCallbacks.forEach((cb) => {
-    try {
-      cb(status);
-    } catch (e) {
-      devDebug('[ONE TAP] status callback error:', e);
-    }
-  });
-}
 
 function initializeOneTapClient() {
   initializeGoogleOneTap({
@@ -47,11 +35,6 @@ function initializeOneTapClient() {
 async function loadAndInitializeOneTap(locale) {
   await loadGoogleIdentityScript(locale);
   initializeOneTapClient();
-}
-
-export function onOneTapStatusChange(callback) {
-  oneTapCallbacks.add(callback);
-  return () => oneTapCallbacks.delete(callback);
 }
 
 export async function initOneTap() {
@@ -83,7 +66,6 @@ export async function initOneTap() {
 
 export function showOneTapSignin() {
   if (getIsLoggedIn()) {
-    notifyOneTapStatus('not_needed');
     return;
   }
 
@@ -95,14 +77,11 @@ export function showOneTapSignin() {
   // Uncomment this line to wipe cookie in dev if needed for testing
   // if (import.meta.env.DEV) document.cookie = 'g_state=; expires=Thu, 01 Jan 1970 00:00:00 UTC; path=/;';
 
-  notifyOneTapStatus('prompting');
-
   promptGoogleOneTap();
 }
 
 async function handleOneTapCredential(response) {
   try {
-    notifyOneTapStatus('signing_in');
     setState({ status: 'loading' });
 
     const credential = createGoogleCredential(response.credential);
@@ -114,7 +93,6 @@ async function handleOneTapCredential(response) {
 
     setState({ status: 'unauthenticated', isLoggedIn: false, user: null });
     setSafariExternalOpenArmed(false);
-    notifyOneTapStatus('failed');
 
     if (normalizeAuthErrorCode(error) === 'account-exists') {
       alert(t('auth.account_exists'));
@@ -126,11 +104,4 @@ async function handleOneTapCredential(response) {
 
 export function cancelOneTap() {
   cancelGoogleOneTap();
-}
-
-/**
- * @returns {boolean} Whether One Tap API is currently available.
- */
-export function isOneTapAvailable() {
-  return isGoogleOneTapLoaded();
 }
