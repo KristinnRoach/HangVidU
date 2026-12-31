@@ -19,10 +19,6 @@
       "exports": ["*"]
     },
     {
-      "file": "shared/push-notifications/**",
-      "exports": ["*"]
-    },
-    {
       "file": "src/lib/**",
       "exports": ["*"]
     },
