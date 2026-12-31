@@ -440,12 +440,16 @@ describe('sendCallNotification handler fan-out', () => {
     });
   }
 
-  it("sends call_answered to the caller's own Ringer over FCM only", async () => {
+  it("sends call_answered to the callee's Ringer and other browsers", async () => {
     let fcmPayload;
+    let webPayload;
+    let webOptions;
     const handler = createSendCallNotificationHandler({
       verifyAuthHeader: async () => 'bob',
-      sendWebPushToUser: async () => {
-        throw new Error('Web Push must not be used for stop types');
+      sendWebPushToUser: async (_userId, payload, options) => {
+        webPayload = payload;
+        webOptions = options;
+        return { totalSubscriptions: 1, successCount: 1, failureCount: 0 };
       },
       sendFcmCallToUser: async (_userId, payload) => {
         fcmPayload = payload;
@@ -459,11 +463,14 @@ describe('sendCallNotification handler fan-out', () => {
         method: 'POST',
         body: {
           targetUserId: 'bob',
+          excludeEndpoint: 'https://push.example/answering-browser',
           callData: {
             type: 'call_answered',
             roomId: 'room-1',
             callerId: 'alice',
+            callerName: 'Alice',
             callInviteId: 'invite-1',
+            notificationId: 'invite-1',
           },
         },
       },
@@ -473,9 +480,16 @@ describe('sendCallNotification handler fan-out', () => {
     assert.equal(res.body.delivered, true);
     assert.equal(fcmPayload.data.type, 'call_answered');
     assert.equal(fcmPayload.data.callInviteId, 'invite-1');
+    assert.equal(webPayload.title, 'Call from Alice');
+    assert.equal(webPayload.body, 'Answered elsewhere');
+    assert.equal(webPayload.data.notificationId, 'invite-1');
+    assert.equal(
+      webOptions.excludeEndpoint,
+      'https://push.example/answering-browser',
+    );
   });
 
-  it("rejects stopping another user's Ringer", async () => {
+  it("rejects marking another user's call as handled", async () => {
     let fcmCalled = false;
     const handler = createSendCallNotificationHandler({
       verifyAuthHeader: async () => 'alice',

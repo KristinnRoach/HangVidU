@@ -78,6 +78,18 @@ describe('notification presentation', () => {
     );
   });
 
+  it('quietly replaces the ring when the call was handled elsewhere', () => {
+    const { options } = buildNotificationPresentation(
+      { data: { type: 'call_answered', notificationId: 'notif-1' } },
+      '/',
+    );
+
+    expect(options.tag).toBe('call_notif-1');
+    expect(options.silent).toBe(true);
+    expect(options).not.toHaveProperty('vibrate');
+    expect(options.actions).toEqual([]);
+  });
+
   it('replaces and re-alerts repeated message notifications', () => {
     const presentation = buildNotificationPresentation(
       { data: { type: 'message', senderId: 'sender-1' } },

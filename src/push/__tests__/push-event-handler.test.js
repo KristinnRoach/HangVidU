@@ -61,6 +61,46 @@ describe('handlePushEvent', () => {
     });
   });
 
+  // Safari keeps the ring when a same-tag notification is shown.
+  it('closes rings that are over and keeps everything else', async () => {
+    const ring = (id, ageMs) => ({
+      tag: `call_${id}`,
+      data: {
+        type: 'incoming_call',
+        pushId: `push-${id}`,
+        timestamp: String(Date.now() - ageMs),
+      },
+      close: vi.fn(),
+    });
+    const answered = ring('answered', 5_000);
+    const expired = ring('expired', 60_000);
+    const stillRinging = ring('other', 5_000);
+    const message = {
+      tag: 'message_alice',
+      data: { type: 'message' },
+      close: vi.fn(),
+    };
+    self.registration.getNotifications = vi
+      .fn()
+      .mockResolvedValue([answered, expired, stillRinging, message]);
+
+    await handlePushEvent({
+      data: {
+        json: () => ({
+          title: 'Call from Alice',
+          body: 'Answered elsewhere',
+          data: { type: 'call_answered', notificationId: 'answered' },
+        }),
+      },
+    });
+
+    expect(showNotification).toHaveBeenCalledOnce();
+    expect(answered.close).toHaveBeenCalledOnce();
+    expect(expired.close).toHaveBeenCalledOnce();
+    expect(stillRinging.close).not.toHaveBeenCalled();
+    expect(message.close).not.toHaveBeenCalled();
+  });
+
   describe('foreground auto-close', () => {
     const messagePush = {
       data: {

@@ -9,8 +9,17 @@ export function isIncomingCallType(type) {
   return type === 'incoming_call';
 }
 
+/** The call was answered or declined on another of the user's devices. */
+function isCallHandledType(type) {
+  return type === 'call_answered' || type === 'call_declined';
+}
+
 function isCallLifecycleType(type) {
-  return type === 'incoming_call' || type === 'missed_call';
+  return (
+    isIncomingCallType(type) ||
+    type === 'missed_call' ||
+    isCallHandledType(type)
+  );
 }
 
 /**
@@ -91,7 +100,10 @@ export function buildNotificationPresentation(payload, baseUrl) {
       // silently on Android even on an Alerting channel.
       renotify: data.type === 'message' && Boolean(tag),
       actions,
-      vibrate: getVibrationPattern(data.type),
+      // `silent` and `vibrate` together make showNotification() throw.
+      ...(isCallHandledType(data.type)
+        ? { silent: true }
+        : { vibrate: getVibrationPattern(data.type) }),
     },
   };
 }
