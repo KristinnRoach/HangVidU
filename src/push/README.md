@@ -12,8 +12,7 @@ send; it is not a database-only trigger. Backend Functions validate requests,
 store subscriptions, and deliver web push. [sw/](sw/) owns native display and click
 routing. Keep in-app notification UI separate from this delivery path.
 
-Add notification kinds through the shared contracts, backend, and service worker
-together. Do not add content-bearing push to private session messaging.
+Add notification kinds in the client, backend, and service worker together. Do not add content-bearing push to private session messaging.
 
 If notifications do not appear, check browser push permissions and OS notification/
 Focus settings. Brave may also require “Use Google services for push messaging”.
