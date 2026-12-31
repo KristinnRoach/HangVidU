@@ -7,11 +7,6 @@ import {
   vi,
 } from 'vite-plus/test';
 
-vi.mock('../../shared/events/index.js', () => ({
-  dispatchCommand: vi.fn(),
-  subscribe: vi.fn(() => () => {}),
-}));
-
 vi.mock('../cloud-functions.js', () => ({
   callCloudFunction: vi.fn(async (functionName, body) => {
     const response = await fetch(`https://example.com/${functionName ?? ''}`, {
@@ -34,13 +29,6 @@ vi.mock('../cloud-functions.js', () => ({
     }
     return { status: response.status, payload };
   }),
-}));
-
-vi.mock('../../auth/auth-setup.js', () => ({
-  auth: {},
-  initAuth: vi.fn(),
-  getLoggedInUserToken: vi.fn().mockResolvedValue('test-id-token'),
-  logAuthError: vi.fn(),
 }));
 
 import { hasNativeRinger } from '@shared/native-ringer-device';
@@ -472,7 +460,7 @@ describe('PushNotifications', () => {
   it('fails fast when no active service worker registration exists', async () => {
     navigator.serviceWorker.getRegistration.mockResolvedValue(null);
 
-    await expect(controller.getServiceWorkerRegistration()).rejects.toThrow(
+    await expect(controller.disable()).rejects.toThrow(
       'No active service worker registration',
     );
   });

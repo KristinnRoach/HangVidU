@@ -56,9 +56,6 @@ export class PushNotifications {
     this.subscription = null;
     this.permissionCallbacks = new Set();
     this.vapidKey = import.meta.env.VITE_PUSH_VAPID_KEY;
-    if (!this.vapidKey.length) {
-      console.error('[Push Notifications] VAPID key is not set');
-    }
   }
 
   // Runtime setup used by app bootstrap. This is intentionally separate from

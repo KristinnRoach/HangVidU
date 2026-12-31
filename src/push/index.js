@@ -13,11 +13,7 @@ import {
   initPushNotifications,
 } from './push-notifications.js';
 
-export {
-  PushNotifications,
-  getPushNotifications,
-  initPushNotifications,
-} from './push-notifications.js';
+export { getPushNotifications } from './push-notifications.js';
 
 // Self-contained Android ringer pairing helper (optional companion app).
 export {
