@@ -20,7 +20,7 @@ const MAX_FRAME_RATE = 30;
 const VIDEO_BITRATE = 1_500_000;
 /** Longer videos drop towards this to fit `maxBytes`; below it they look bad. */
 const MIN_VIDEO_BITRATE = 750_000;
-/** Budget only: AAC is copied as is, other codecs are converted to AAC. */
+/** Size budget for audio that has to be converted; AAC is copied as is. */
 const AUDIO_BITRATE = 160_000;
 /** Headroom for encoders overshooting the bitrate, and for the container. */
 const SIZE_MARGIN = 0.9;
@@ -33,9 +33,13 @@ type CompressVideoOptions = {
 };
 
 /** The video bitrate that fits `maxBytes`, or null if the video is too long. */
-export function videoBitrateFor(durationSeconds: number, maxBytes: number) {
+export function videoBitrateFor(
+  durationSeconds: number,
+  maxBytes: number,
+  audioBitrate = AUDIO_BITRATE,
+) {
   const available =
-    (maxBytes * 8 * SIZE_MARGIN) / durationSeconds - AUDIO_BITRATE;
+    (maxBytes * 8 * SIZE_MARGIN) / durationSeconds - audioBitrate;
   return available >= MIN_VIDEO_BITRATE
     ? Math.min(VIDEO_BITRATE, Math.floor(available))
     : null;
@@ -56,13 +60,28 @@ export async function compressVideo(
     formats: [MP4, QTFF, WEBM, MATROSKA],
   });
   let conversion: Conversion | undefined;
-  const cancel = () => void conversion?.cancel();
+  const cancel = () => {
+    if (conversion) void conversion.cancel();
+    else input.dispose();
+  };
 
   try {
+    if (signal?.aborted) return null;
+    signal?.addEventListener('abort', cancel, { once: true });
+
     const track = await input.getPrimaryVideoTrack();
     if (!track) return null;
 
-    const bitrate = videoBitrateFor(await input.computeDuration(), maxBytes);
+    const audioTrack = await input.getPrimaryAudioTrack();
+    const copiedAudioBitrate =
+      (await audioTrack?.getCodec()) === 'aac'
+        ? (await audioTrack!.computePacketStats(200)).averageBitrate
+        : undefined;
+    const bitrate = videoBitrateFor(
+      await input.computeDuration(),
+      maxBytes,
+      copiedAudioBitrate,
+    );
     if (bitrate === null) return null;
 
     const width = await track.getDisplayWidth();
@@ -106,7 +125,6 @@ export async function compressVideo(
       return null;
     if (signal?.aborted) return null;
 
-    signal?.addEventListener('abort', cancel, { once: true });
     conversion.onProgress = onProgress;
     await conversion.execute();
 

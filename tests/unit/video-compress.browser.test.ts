@@ -54,6 +54,7 @@ describe('videoBitrateFor', () => {
     expect(long).toBeLessThan(short);
     expect((long * 150) / 8).toBeLessThan(MAX_BYTES);
     expect(videoBitrateFor(180, MAX_BYTES)).toBeNull();
+    expect(videoBitrateFor(150, MAX_BYTES, 220_000)).toBe(long - 60_000);
   });
 });
 
@@ -87,6 +88,19 @@ describe('compressVideo', { timeout: 60_000 }, () => {
     expect((await track.computePacketStats()).packetCount).toBeLessThan(20);
     expect(await input.computeDuration()).toBeCloseTo(0.5, 1);
     input.dispose();
+  });
+
+  it.skipIf(!canConvert)('stops when aborted before converting', async () => {
+    const abort = new AbortController();
+    const progress: number[] = [];
+    const result = compressVideo(await createTestVideo(), {
+      maxBytes: MAX_BYTES,
+      signal: abort.signal,
+      onProgress: (value) => progress.push(value),
+    });
+    abort.abort();
+    expect(await result).toBeNull();
+    expect(progress).toEqual([]);
   });
 
   it.skipIf(!canConvert)('resolves null when aborted midway', async () => {
