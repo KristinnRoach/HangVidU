@@ -45,8 +45,10 @@ import {
 import {
   IMAGE_COMPRESSION_THRESHOLD_BYTES,
   MAX_R2_FILE_UPLOAD_BYTES,
+  VIDEO_COMPRESSION_THRESHOLD_BYTES,
   attachmentFileName,
   isImageFile,
+  isVideoFile,
   readImageDimensions,
 } from './attachments.js';
 import type {
@@ -119,6 +121,8 @@ type ConversationState = {
   messages: ChatMessage[];
   sending: boolean;
   preparingFile: boolean;
+  /** 0 to 1 while a video is being compressed, otherwise null. */
+  compressionProgress: number | null;
   history: HistoryStatus;
   historyError: unknown;
 };
@@ -130,6 +134,7 @@ const initial: ConversationState = {
   messages: [],
   sending: false,
   preparingFile: false,
+  compressionProgress: null,
   history: 'idle',
   historyError: null,
 };
@@ -385,6 +390,8 @@ let stopWatch: (() => void) | undefined;
 // `openRequest` identifies the latest request to change the selection, so a
 // slow openDirectConversation() cannot override whatever was asked for after it.
 let activation = 0;
+/** The current file send. Aborted by cancelling it or ending the activation. */
+let fileSend: AbortController | undefined;
 let openRequest = 0;
 
 function startWatch(
@@ -482,6 +489,7 @@ function startWatch(
 
 function activate(next: ConversationSelection | null) {
   activation++;
+  fileSend?.abort();
   openRequest++;
   flushDraftSave();
   stopWatch?.();
@@ -503,6 +511,7 @@ function activate(next: ConversationSelection | null) {
     messages: [],
     sending: false,
     preparingFile: false,
+    compressionProgress: null,
     history: 'loading',
     historyError: null,
   });
@@ -691,14 +700,16 @@ export async function sendMessage(
 export type SendFileResult =
   | 'sent'
   | 'failed'
+  /** The failed message is shown in the conversation. */
+  | 'message-failed'
   | 'empty-file'
   | 'too-large'
   | 'skipped';
 
 /**
- * Compress (images), upload to R2, then send a file message with the current
- * draft as caption. Returns an outcome for the view to surface; orphaned
- * uploads are cleaned up best-effort on failure.
+ * Compress (images and videos), upload to R2, then send a file message with
+ * the current draft as caption. Returns an outcome for the view to surface;
+ * orphaned uploads are cleaned up best-effort on failure.
  */
 export async function sendFileMessage(file: File): Promise<SendFileResult> {
   if (state.sending || state.preparingFile) return 'skipped';
@@ -723,7 +734,8 @@ export async function sendFileMessage(file: File): Promise<SendFileResult> {
     );
   }
 
-  const owner = activation;
+  fileSend = new AbortController();
+  const { signal } = fileSend;
   setState('preparingFile', true);
   try {
     let attachmentFile = file;
@@ -736,18 +748,27 @@ export async function sendFileMessage(file: File): Promise<SendFileResult> {
         maxBytes: IMAGE_COMPRESSION_THRESHOLD_BYTES,
       });
       if (compressed) attachmentFile = compressed;
+    } else if (
+      isVideoFile(file) &&
+      file.size > VIDEO_COMPRESSION_THRESHOLD_BYTES
+    ) {
+      attachmentFile = await compressVideoOrOriginal(file, signal);
     }
+    if (signal.aborted) return 'skipped';
 
     if (attachmentFile.size > MAX_R2_FILE_UPLOAD_BYTES) return 'too-large';
 
     const dimensions = shouldReadImageMetadata
       ? await readImageDimensions(attachmentFile)
-      : undefined;
-    uploadedStorage = await uploadConversationFile(
+      : isVideoFile(file)
+        ? await readVideoDimensions(attachmentFile)
+        : undefined;
+    uploadedStorage = await uploadInTurn(
       conversationId,
       attachmentFile,
+      signal,
     );
-    if (owner !== activation) {
+    if (signal.aborted || !uploadedStorage) {
       cleanupUploadedFile();
       return 'skipped';
     }
@@ -763,15 +784,71 @@ export async function sendFileMessage(file: File): Promise<SendFileResult> {
     });
     if (!sent) {
       cleanupUploadedFile();
-      return 'failed';
+      return signal.aborted ? 'skipped' : 'message-failed';
     }
     return 'sent';
   } catch (error) {
     cleanupUploadedFile();
+    if (signal.aborted) return 'skipped';
     console.warn('[conversation] failed to send file attachment', error);
     return 'failed';
   } finally {
-    if (owner === activation) setState('preparingFile', false);
+    if (!signal.aborted) setState('preparingFile', false);
+  }
+}
+
+/** Cancel the file being prepared or uploaded, until its message is sent. */
+export function cancelFileSend(): void {
+  if (!state.preparingFile || state.sending) return;
+  fileSend?.abort();
+  setState({ preparingFile: false, compressionProgress: null });
+}
+
+let lastUpload: Promise<unknown> = Promise.resolve();
+
+/**
+ * Upload after any earlier upload has settled. An abandoned upload runs to the
+ * end so its stored file can be deleted, and the Worker rejects a second one
+ * meanwhile.
+ */
+async function uploadInTurn(
+  conversationId: ConversationId,
+  file: File,
+  signal: AbortSignal,
+) {
+  const upload = lastUpload.then(() =>
+    signal.aborted ? undefined : uploadConversationFile(conversationId, file),
+  );
+  lastUpload = upload.catch(() => {});
+  return upload;
+}
+
+async function readVideoDimensions(file: File) {
+  try {
+    const video = await import('@lib/media/video-tools');
+    return await video.readVideoDimensions(file);
+  } catch {
+    return null;
+  }
+}
+
+async function compressVideoOrOriginal(file: File, signal: AbortSignal) {
+  try {
+    const { compressVideo } = await import('@lib/media/video-tools');
+    const compressed = await compressVideo(file, {
+      maxBytes: MAX_R2_FILE_UPLOAD_BYTES,
+      signal,
+      onProgress: (progress) => {
+        if (!signal.aborted) setState('compressionProgress', progress);
+      },
+    });
+    return compressed ?? file;
+  } catch (error) {
+    // The chunk may be unavailable, e.g. after a deploy.
+    console.warn('[conversation] failed to load video compression', error);
+    return file;
+  } finally {
+    if (!signal.aborted) setState('compressionProgress', null);
   }
 }
 

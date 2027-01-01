@@ -49,7 +49,10 @@ Firebase provides identity, RTDB presence, Hosting, and push Functions. The
 Cloudflare Worker uses D1 for durable app data, R2 for attachments, and Durable
 Objects for signaling and live coordination. Contacts use D1 for signed-in users
 and local storage for guests; old RTDB contacts are migration input, not an app
-write path. `@kidlib/p2p` owns WebRTC mechanics; the call feature supplies signaling
+write path. Large images and videos are compressed on the sender's device before
+upload; `src/lib/media/video-compress.ts` owns the video limits.
+Video messages show a thumbnail made from the first bytes of the file and download
+the rest when played. `@kidlib/p2p` owns WebRTC mechanics; the call feature supplies signaling
 and application behaviour.
 
 The optional Android [HangVidU Ringer](https://github.com/KristinnRoach/HangVidURinger)

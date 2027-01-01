@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   deleteConversationFile: vi.fn(),
   publish: vi.fn(),
   compressImage: vi.fn(),
+  compressVideo: vi.fn(),
 }));
 
 vi.mock('@auth', () => ({
@@ -65,6 +66,10 @@ vi.mock('@shared/events/index.js', async (importOriginal) => ({
 vi.mock('@lib/media/image-compress.js', () => ({
   compressImage: mocks.compressImage,
 }));
+vi.mock('@lib/media/video-tools', () => ({
+  compressVideo: mocks.compressVideo,
+  readVideoDimensions: async () => ({ width: 720, height: 1280 }),
+}));
 
 function envelope(overrides) {
   return {
@@ -87,6 +92,7 @@ describe('conversation-store', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
+    mocks.uploadConversationFile.mockReset();
 
     const storage = new Map();
     vi.stubGlobal('localStorage', {
@@ -649,6 +655,9 @@ describe('conversation-store', () => {
     const upload = store.sendFileMessage(
       new File(['x'], 'note.txt', { type: 'text/plain' }),
     );
+    await vi.waitFor(() =>
+      expect(mocks.uploadConversationFile).toHaveBeenCalled(),
+    );
     store.openConversation('conversation-2');
     store.openConversation('conversation-1');
     const storage = { key: 'file-1' };
@@ -679,6 +688,170 @@ describe('conversation-store', () => {
     await firstUpload;
 
     expect(store.getConversationState().preparingFile).toBe(true);
+  });
+
+  describe('cancelling a file send', () => {
+    const note = () => new File(['x'], 'note.txt', { type: 'text/plain' });
+
+    it('frees the composer, keeps the draft and deletes the finished upload', async () => {
+      const store = await import('./conversation-store.js');
+      const uploading = deferred();
+      mocks.uploadConversationFile.mockReturnValue(uploading.promise);
+      mocks.deleteConversationFile.mockResolvedValue(undefined);
+      store.openConversation('conversation-1');
+      store.setConversationDraft('caption');
+
+      const upload = store.sendFileMessage(note());
+      await vi.waitFor(() =>
+        expect(mocks.uploadConversationFile).toHaveBeenCalled(),
+      );
+      store.cancelFileSend();
+      expect(store.getConversationState().preparingFile).toBe(false);
+      uploading.resolve({ key: 'file-1' });
+
+      expect(await upload).toBe('skipped');
+      expect(mocks.deleteConversationFile).toHaveBeenCalledWith(
+        'conversation-1',
+        { key: 'file-1' },
+      );
+      expect(repo.send).not.toHaveBeenCalled();
+      expect(store.getConversationState().draft).toBe('caption');
+    });
+
+    it('uploads the next file only after the cancelled upload settles', async () => {
+      const store = await import('./conversation-store.js');
+      const first = deferred();
+      mocks.deleteConversationFile.mockResolvedValue(undefined);
+      mocks.uploadConversationFile
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValueOnce({ key: 'file-2' });
+      store.openConversation('conversation-1');
+
+      const cancelled = store.sendFileMessage(note());
+      await vi.waitFor(() =>
+        expect(mocks.uploadConversationFile).toHaveBeenCalledTimes(1),
+      );
+      store.cancelFileSend();
+      const next = store.sendFileMessage(note());
+      await Promise.resolve();
+      expect(mocks.uploadConversationFile).toHaveBeenCalledTimes(1);
+      first.resolve({ key: 'file-1' });
+
+      expect(await cancelled).toBe('skipped');
+      expect(await next).toBe('sent');
+    });
+
+    it('cannot cancel once the message is being sent', async () => {
+      const store = await import('./conversation-store.js');
+      const sending = deferred();
+      mocks.uploadConversationFile.mockResolvedValue({ key: 'file-1' });
+      repo.send.mockReturnValue(sending.promise);
+      store.openConversation('conversation-1');
+
+      const upload = store.sendFileMessage(note());
+      await vi.waitFor(() => expect(repo.send).toHaveBeenCalled());
+      store.cancelFileSend();
+      sending.resolve({ id: 'saved-1', sentAt: 10 });
+
+      expect(await upload).toBe('sent');
+      expect(mocks.deleteConversationFile).not.toHaveBeenCalled();
+    });
+  });
+
+  it('tells a failed message apart from a failed upload', async () => {
+    const store = await import('./conversation-store.js');
+    const note = new File(['x'], 'note.txt', { type: 'text/plain' });
+    mocks.deleteConversationFile.mockResolvedValue(undefined);
+    store.openConversation('conversation-1');
+
+    mocks.uploadConversationFile.mockRejectedValueOnce(new Error('offline'));
+    expect(await store.sendFileMessage(note)).toBe('failed');
+
+    mocks.uploadConversationFile.mockResolvedValueOnce({ key: 'file-1' });
+    repo.send.mockRejectedValueOnce(new Error('offline'));
+    expect(await store.sendFileMessage(note)).toBe('message-failed');
+    expect(store.getConversationState().messages[0].status).toBe('failed');
+  });
+
+  describe('video attachments', () => {
+    const MB = 1024 * 1024;
+    const video = (bytes) =>
+      new File([new Uint8Array(bytes)], 'clip.mov', {
+        type: 'video/quicktime',
+      });
+
+    beforeEach(() => {
+      mocks.uploadConversationFile.mockResolvedValue({ key: 'file-1' });
+    });
+
+    it('sends the compressed video and reports progress', async () => {
+      const store = await import('./conversation-store.js');
+      const compressing = deferred();
+      mocks.compressVideo.mockReturnValue(compressing.promise);
+      const compressed = new File(['x'], 'clip.mp4', { type: 'video/mp4' });
+
+      store.openConversation('conversation-1');
+      const upload = store.sendFileMessage(video(21 * MB));
+      await vi.waitFor(() => expect(mocks.compressVideo).toHaveBeenCalled());
+      mocks.compressVideo.mock.calls[0][1].onProgress(0.5);
+      expect(store.getConversationState().compressionProgress).toBe(0.5);
+      compressing.resolve(compressed);
+
+      expect(await upload).toBe('sent');
+      expect(store.getConversationState().compressionProgress).toBeNull();
+      expect(mocks.uploadConversationFile).toHaveBeenCalledWith(
+        'conversation-1',
+        compressed,
+      );
+      expect(repo.send.mock.calls[0][0].payload).toMatchObject({
+        fileName: 'clip.mp4',
+        mimeType: 'video/mp4',
+        width: 720,
+        height: 1280,
+      });
+    });
+
+    it('sends small videos without compressing them', async () => {
+      const store = await import('./conversation-store.js');
+      store.openConversation('conversation-1');
+
+      expect(await store.sendFileMessage(video(5 * MB))).toBe('sent');
+      expect(mocks.compressVideo).not.toHaveBeenCalled();
+    });
+
+    it('applies the size limit to the original when compression is not possible', async () => {
+      const store = await import('./conversation-store.js');
+      mocks.compressVideo.mockResolvedValue(null);
+      store.openConversation('conversation-1');
+      const original = video(6 * MB);
+
+      expect(await store.sendFileMessage(original)).toBe('sent');
+      expect(mocks.uploadConversationFile).toHaveBeenCalledWith(
+        'conversation-1',
+        original,
+      );
+      expect(await store.sendFileMessage(video(21 * MB))).toBe('too-large');
+      expect(mocks.uploadConversationFile).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops compressing and uploads nothing after leaving the conversation', async () => {
+      const store = await import('./conversation-store.js');
+      const compressing = deferred();
+      mocks.compressVideo.mockReturnValue(compressing.promise);
+
+      store.openConversation('conversation-1');
+      const upload = store.sendFileMessage(video(6 * MB));
+      await vi.waitFor(() => expect(mocks.compressVideo).toHaveBeenCalled());
+      const { signal, onProgress } = mocks.compressVideo.mock.calls[0][1];
+      store.openConversation('conversation-2');
+      expect(signal.aborted).toBe(true);
+      onProgress(0.9);
+      expect(store.getConversationState().compressionProgress).toBeNull();
+      compressing.resolve(null);
+
+      expect(await upload).toBe('skipped');
+      expect(mocks.uploadConversationFile).not.toHaveBeenCalled();
+    });
   });
 
   it('clears historyError when a subsequent snapshot recovers after an initial load error', async () => {

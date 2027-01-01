@@ -46,6 +46,28 @@ describe('files client', () => {
     ).toThrow('files client base URL must be absolute');
   });
 
+  it('reads only the start of a file and cancels the rest', async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream({
+      pull: (controller) => controller.enqueue(new Uint8Array(60)),
+      cancel,
+    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(body)),
+    );
+    const start = await createFilesClient({
+      ...options,
+      baseUrl: 'https://files.example.com',
+    }).readFileStart(
+      'conversation-1',
+      { provider: 'r2', bucket: 'files', key: 'video' },
+      100,
+    );
+    expect(start.size).toBe(100);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   const previewStorage = { provider: 'r2', bucket: 'files', key: 'image' };
   const previewClient = () =>
     createFilesClient({ ...options, baseUrl: 'https://files.example.com' });

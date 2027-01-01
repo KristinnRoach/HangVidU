@@ -6,7 +6,11 @@ import {
   it,
   vi,
 } from 'vite-plus/test';
-import { createConversationFileObjectUrl } from '@stores/files-store';
+import {
+  createConversationFileObjectUrl,
+  readConversationFileStart,
+} from '@stores/files-store';
+import { createVideoThumbnail } from '@lib/media/video-tools';
 import {
   attachmentPreviewKey,
   createAttachmentPreviews,
@@ -14,7 +18,9 @@ import {
 
 vi.mock('@stores/files-store', () => ({
   createConversationFileObjectUrl: vi.fn(),
+  readConversationFileStart: vi.fn(),
 }));
+vi.mock('@lib/media/video-tools', () => ({ createVideoThumbnail: vi.fn() }));
 
 function image(key, fileSize = 100) {
   return {
@@ -46,6 +52,28 @@ describe('attachment preview ownership', () => {
   afterEach(() => {
     cache.dispose();
     vi.restoreAllMocks();
+  });
+
+  it('makes video thumbnails without downloading the whole video', async () => {
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:thumbnail');
+    readConversationFileStart.mockResolvedValue(new Blob(['start']));
+    createVideoThumbnail
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(new Blob(['jpeg']));
+    const video = (key) => ({
+      ...image(key, 15 * 1024 * 1024),
+      mimeType: 'video/mp4',
+    });
+    const readable = video('readable');
+    cache.update('conversation', [readable, video('unreadable')]);
+
+    await vi.waitFor(() =>
+      expect(changed).toHaveBeenLastCalledWith({
+        [attachmentPreviewKey('conversation', readable.storage)]:
+          'blob:thumbnail',
+      }),
+    );
+    expect(createConversationFileObjectUrl).not.toHaveBeenCalled();
   });
 
   it('shares one load and URL across repeated references until the final reference leaves', async () => {

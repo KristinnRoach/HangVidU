@@ -27,7 +27,7 @@ export function onTapGesture(
 
   const shouldIgnore = (e) => {
     if (ignoreTarget && ignoreTarget(e.target)) return true;
-    const control = e.target.closest?.('a, button');
+    const control = e.target.closest?.('a, button, video');
     return Boolean(control && element.contains(control));
   };
 

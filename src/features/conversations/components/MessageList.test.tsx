@@ -8,6 +8,7 @@ import {
   it,
   vi,
 } from 'vite-plus/test';
+import { downloadUrl } from '@lib/utils/download-url.js';
 import { FileAttachment, MessageList } from './MessageList';
 
 const mocks = vi.hoisted(() => ({
@@ -185,5 +186,84 @@ describe('FileAttachment', () => {
     finish('blob:done');
     await vi.waitFor(() => expect(link.hasAttribute('aria-busy')).toBe(false));
     expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  describe('videos', () => {
+    const video = { ...file, fileName: 'clip.mp4', mimeType: 'video/mp4' };
+    const playButton = () =>
+      screen.queryByRole('button', { name: 'conversation.play_video' });
+
+    it('loads and plays in place when pressed, then frees the video', async () => {
+      mocks.createConversationFileObjectUrl.mockResolvedValue('blob:video');
+      const { container, unmount } = render(() => (
+        <FileAttachment
+          file={video}
+          url='blob:thumbnail'
+          onContentGrow={() => {}}
+        />
+      ));
+      expect(mocks.createConversationFileObjectUrl).not.toHaveBeenCalled();
+      fireEvent.click(playButton()!);
+
+      await vi.waitFor(() =>
+        expect(container.querySelector('video')?.src).toBe('blob:video'),
+      );
+      unmount();
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:video');
+    });
+
+    it('explains load and playback problems and can be pressed again', async () => {
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      mocks.createConversationFileObjectUrl
+        .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+        .mockResolvedValueOnce('blob:video');
+      const { container } = render(() => (
+        <FileAttachment file={video} url={null} onContentGrow={() => {}} />
+      ));
+
+      fireEvent.click(playButton()!);
+      expect((await screen.findByRole('alert')).textContent).toBe(
+        'conversation.video_load_failed',
+      );
+      fireEvent.click(playButton()!);
+      await vi.waitFor(() =>
+        expect(container.querySelector('video')).not.toBeNull(),
+      );
+      expect(screen.queryByRole('alert')).toBeNull();
+      fireEvent.error(container.querySelector('video')!);
+      expect(screen.getByRole('alert').textContent).toBe(
+        'conversation.video_play_failed',
+      );
+      expect(playButton()).not.toBeNull();
+    });
+
+    it('downloads the video rather than its thumbnail', async () => {
+      mocks.createConversationFileObjectUrl.mockResolvedValue('blob:video');
+      render(() => (
+        <FileAttachment
+          file={video}
+          url='blob:thumbnail'
+          onContentGrow={() => {}}
+        />
+      ));
+      fireEvent.click(screen.getByTitle('clip.mp4'));
+      await vi.waitFor(() =>
+        expect(downloadUrl).toHaveBeenCalledWith('blob:video', 'clip.mp4'),
+      );
+    });
+
+    it('offers neither playback nor download when the message failed', () => {
+      render(() => (
+        <FileAttachment
+          file={video}
+          url={null}
+          unavailable
+          onContentGrow={() => {}}
+        />
+      ));
+      expect(screen.getByText('clip.mp4')).toBeTruthy();
+      expect(playButton()).toBeNull();
+      expect(screen.queryByTitle('clip.mp4')).toBeNull();
+    });
   });
 });

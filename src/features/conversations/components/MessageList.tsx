@@ -7,7 +7,7 @@ import {
   on,
   onCleanup,
 } from 'solid-js';
-import { Download } from 'lucide-solid';
+import { CircleAlert, Download } from 'lucide-solid';
 import { useI18n } from '@shared/i18n';
 import { useP2PContext } from '@shared/p2p-context.js';
 // eslint-disable-next-line no-unused-vars -- consumed by the Solid `use:reactions` directive
@@ -22,6 +22,7 @@ import {
   displayAttachmentFileName,
   formatFileSize,
   isImageAttachment,
+  isVideoAttachment,
 } from '@stores/conversation/attachments';
 import {
   getConversationState,
@@ -47,6 +48,8 @@ import {
   formatTimestamp,
   TIMESTAMP_THRESHOLD_MS,
 } from '../utils/format-timestamp.js';
+
+import { VideoAttachment } from './VideoAttachment';
 
 import { StartCallButton } from '@features/call';
 import { classifyMessageActivity } from '../../../../shared/conversation-channel/protocol';
@@ -219,6 +222,7 @@ export function MessageList() {
                       <FileAttachment
                         file={attachment()}
                         url={attachmentUrl(userMessage())}
+                        unavailable={userMessage().status === 'failed'}
                         onContentGrow={followIfPinned}
                       />
                     )}
@@ -234,15 +238,6 @@ export function MessageList() {
                       …
                     </span>
                   </Show>
-                  <Show when={userMessage().status === 'failed'}>
-                    <span
-                      class={styles.msgStatus}
-                      role='img'
-                      aria-label={t('conversation.send_failed')}
-                    >
-                      !
-                    </span>
-                  </Show>
                   <Show when={userMessage().id === lastReadByPeerId()}>
                     <span
                       class={styles.msgStatusRead}
@@ -254,6 +249,15 @@ export function MessageList() {
                   </Show>
                 </div>
               )}
+            </Show>
+            <Show when={msg.type === 'user' && msg.status === 'failed'}>
+              <span
+                ref={followIfPinned}
+                class='-mt-3 flex items-center gap-1 self-end text-xs text-danger'
+              >
+                <CircleAlert size={14} aria-hidden='true' />
+                {t('conversation.send_failed')}
+              </span>
             </Show>
           </>
         )}
@@ -354,11 +358,14 @@ function formatCallDuration(durationSeconds: number): string {
 export function FileAttachment(props: {
   file: MessageAttachment;
   url: string | null;
+  /** The stored file was deleted because its message failed to send. */
+  unavailable?: boolean;
   onContentGrow: () => void;
 }) {
   const state = getConversationState();
   const { t } = useI18n();
 
+  const isVideo = () => isVideoAttachment(props.file);
   const canPreview = () =>
     Boolean(props.url?.startsWith('blob:')) && isImageAttachment(props.file);
 
@@ -372,7 +379,8 @@ export function FileAttachment(props: {
   const downloading = () => downloadState() === 'downloading';
 
   async function downloadAttachment() {
-    if (props.url?.startsWith('blob:')) {
+    // A video's url is only its thumbnail.
+    if (props.url?.startsWith('blob:') && !isVideo()) {
       await downloadUrl(props.url, props.file.fileName);
       return;
     }
@@ -405,6 +413,13 @@ export function FileAttachment(props: {
 
   return (
     <span class={styles.fileMessage}>
+      <Show when={isVideo() && !props.unavailable}>
+        <VideoAttachment
+          file={props.file}
+          thumbnailUrl={props.url}
+          onContentGrow={props.onContentGrow}
+        />
+      </Show>
       <Show when={canPreview()}>
         <Dialog
           wide
@@ -456,34 +471,43 @@ export function FileAttachment(props: {
         />
       </Show>
       <span class={styles.fileMessageMeta}>
-        <a
-          ref={downloadLink}
-          href={props.url ?? '#'}
-          download={props.file.fileName}
-          class={styles.fileMessageName}
-          title={props.file.fileName}
-          aria-busy={downloading() || undefined}
-          onClick={(event) => {
-            event.preventDefault();
-            void download();
-          }}
-        >
-          {displayAttachmentFileName(props.file.fileName)}
-          <Show
-            when={downloading()}
-            fallback={
-              <Download
-                size={14}
-                aria-hidden='true'
-                class={styles.fileMessageDownloadIcon}
-              />
-            }
-          >
-            <span class={styles.fileMessageDownloadIcon}>
-              <Spinner size='14px' label={t('shared.downloading')} />
+        <Show
+          when={!props.unavailable}
+          fallback={
+            <span class={styles.fileMessageName}>
+              {displayAttachmentFileName(props.file.fileName)}
             </span>
-          </Show>
-        </a>
+          }
+        >
+          <a
+            ref={downloadLink}
+            href={(!isVideo() && props.url) || '#'}
+            download={props.file.fileName}
+            class={styles.fileMessageName}
+            title={props.file.fileName}
+            aria-busy={downloading() || undefined}
+            onClick={(event) => {
+              event.preventDefault();
+              void download();
+            }}
+          >
+            {displayAttachmentFileName(props.file.fileName)}
+            <Show
+              when={downloading()}
+              fallback={
+                <Download
+                  size={14}
+                  aria-hidden='true'
+                  class={styles.fileMessageDownloadIcon}
+                />
+              }
+            >
+              <span class={styles.fileMessageDownloadIcon}>
+                <Spinner size='14px' label={t('shared.downloading')} />
+              </span>
+            </Show>
+          </a>
+        </Show>
         <span class={styles.fileMessageSize}>
           ({formatFileSize(props.file.fileSize)})
         </span>

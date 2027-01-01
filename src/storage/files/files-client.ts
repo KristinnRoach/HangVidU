@@ -70,6 +70,31 @@ export function createFilesClient({
     )}`;
   }
 
+  async function fetchFile(
+    conversationId: string,
+    storage: R2StorageDescriptor,
+    signal?: AbortSignal,
+  ) {
+    const response = await fetch(
+      conversationFileObjectUrl(conversationId, storage),
+      {
+        headers: await authHeaders(),
+        signal,
+      },
+    );
+    if (response.ok) return response;
+    if (response.status === 401) {
+      const detail = await response.text().catch(() => '');
+      reportApiAuthFailure(
+        `files download ${conversationId}`,
+        response.status,
+        detail,
+      );
+      throw new Error(`file download failed: ${response.status} ${detail}`);
+    }
+    throw new Error(`file download failed: ${response.status}`);
+  }
+
   return {
     async uploadFile(
       conversationId: string,
@@ -150,25 +175,7 @@ export function createFilesClient({
       ) {
         throw new Error('file preview requires a positive size limit');
       }
-      const response = await fetch(
-        conversationFileObjectUrl(conversationId, storage),
-        {
-          headers: await authHeaders(),
-          signal,
-        },
-      );
-      if (!response.ok) {
-        if (response.status === 401) {
-          const detail = await response.text().catch(() => '');
-          reportApiAuthFailure(
-            `files download ${conversationId}`,
-            response.status,
-            detail,
-          );
-          throw new Error(`file download failed: ${response.status} ${detail}`);
-        }
-        throw new Error(`file download failed: ${response.status}`);
-      }
+      const response = await fetchFile(conversationId, storage, signal);
 
       let blob: Blob;
       if (maxBytes === undefined) {
@@ -202,6 +209,27 @@ export function createFilesClient({
       }
       if (signal?.aborted) throw new DOMException('Aborted', 'AbortError');
       return URL.createObjectURL(blob);
+    },
+
+    /** Read the first bytes of a file, then stop downloading it. */
+    async readFileStart(
+      conversationId: string,
+      storage: R2StorageDescriptor,
+      byteCount: number,
+      signal?: AbortSignal,
+    ): Promise<Blob> {
+      const response = await fetchFile(conversationId, storage, signal);
+      const chunks: Uint8Array<ArrayBuffer>[] = [];
+      let size = 0;
+      const reader = response.body?.getReader();
+      while (reader && size < byteCount) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        size += value.byteLength;
+        chunks.push(value);
+      }
+      await reader?.cancel();
+      return new Blob(chunks).slice(0, byteCount);
     },
 
     async deleteFile(conversationId: string, storage: R2StorageDescriptor) {
