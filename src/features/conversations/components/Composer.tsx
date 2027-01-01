@@ -32,6 +32,10 @@ export function Composer(props: ComposerProps) {
     state.compressionProgress === null
       ? null
       : Math.floor(state.compressionProgress * 100);
+  const fileStatus = () =>
+    compressionPercent() !== null
+      ? t('conversation.compressing_video')
+      : t('shared.sending');
   const sendDisabled = () => busy() || isOffline();
 
   function attachSendButton(el: HTMLButtonElement) {
@@ -88,34 +92,36 @@ export function Composer(props: ComposerProps) {
         type='file'
         onChange={onFileInput}
       />
-      <button
-        class={styles.attach}
-        type='button'
-        aria-label={t('conversation.attach_file')}
-        title={t('conversation.attach_file')}
-        disabled={sendDisabled()}
-        aria-busy={state.preparingFile || undefined}
-        onClick={() => fileInputEl?.click()}
-      >
-        <Show
-          when={state.preparingFile}
-          fallback={<Paperclip size={20} aria-hidden='true' />}
+      <div class='grid place-items-center text-text-primary *:col-start-1 *:row-start-1'>
+        <button
+          class={styles.attach}
+          type='button'
+          aria-label={t('conversation.attach_file')}
+          title={t('conversation.attach_file')}
+          disabled={sendDisabled()}
+          aria-busy={state.preparingFile || undefined}
+          onClick={() => fileInputEl?.click()}
         >
+          <Show when={!state.preparingFile}>
+            <Paperclip size={20} aria-hidden='true' />
+          </Show>
+        </button>
+        <Show when={state.preparingFile}>
           <Show
             when={compressionPercent() !== null}
-            fallback={<Spinner size='20px' label={t('shared.sending')} />}
+            fallback={<Spinner size='20px' label={fileStatus()} />}
           >
             <span
-              class='text-xs tabular-nums'
+              class='text-sm font-medium tracking-normal tabular-nums'
               role='progressbar'
-              aria-label={t('conversation.compressing_video')}
+              aria-label={fileStatus()}
               aria-valuenow={compressionPercent() ?? undefined}
             >
               {compressionPercent()}%
             </span>
           </Show>
         </Show>
-      </button>
+      </div>
       <textarea
         autofocus
         aria-label={t('message_input.placeholder')}
@@ -124,7 +130,9 @@ export function Composer(props: ComposerProps) {
           props.inputRef?.(el);
         }}
         class={styles.growableTextArea}
-        placeholder={t('message_input.placeholder')}
+        placeholder={
+          state.preparingFile ? fileStatus() : t('message_input.placeholder')
+        }
         value={state.draft}
         onInput={(e) => setConversationDraft(e.currentTarget.value)}
         onKeyDown={onDraftKeyDown}

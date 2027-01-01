@@ -201,6 +201,7 @@
   "conversation.compressing_video": "Compressing video",
   "conversation.file_empty": "Choose a non-empty file.",
   "conversation.file_too_large": "Choose a smaller file.",
+  "conversation.video_too_large": "This video exceeds the {limit} MB limit. Trim it or choose a smaller video.",
   "conversation.file_send_failed": "File send failed.",
   "conversation.file_download_failed": "Couldn't download this file.",
   "conversation.open_preview": "Open preview for {name}",

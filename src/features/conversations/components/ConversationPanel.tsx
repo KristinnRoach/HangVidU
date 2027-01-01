@@ -18,6 +18,10 @@ import {
   retryLoadMessages,
   sendFileMessage,
 } from '../../../stores/conversation/conversation-store';
+import {
+  isVideoFile,
+  MAX_R2_FILE_UPLOAD_BYTES,
+} from '@stores/conversation/attachments';
 import { MessageList } from './MessageList';
 import { Composer } from './Composer';
 import styles from './ConversationPanel.module.css';
@@ -117,7 +121,13 @@ export function ConversationPanel(props: ConversationPanelProps) {
       const result = await sendFileMessage(file);
       if (result === 'empty-file') window.alert(t('conversation.file_empty'));
       else if (result === 'too-large')
-        window.alert(t('conversation.file_too_large'));
+        window.alert(
+          isVideoFile(file)
+            ? t('conversation.video_too_large', {
+                limit: MAX_R2_FILE_UPLOAD_BYTES / (1024 * 1024),
+              })
+            : t('conversation.file_too_large'),
+        );
       else if (result === 'failed')
         window.alert(t('conversation.file_send_failed'));
       if (!props.visible || state.conversationId !== conversationId) break;

@@ -280,6 +280,10 @@
   border: 1px solid #ccc;
   border-radius: 0.25rem;
 
+  &::placeholder {
+    color: var(--color-text-tertiary);
+  }
+
   /* Auto-grow textarea sizing: */
 
   -webkit-text-size-adjust: 100%;

@@ -50,7 +50,7 @@ describe('Composer', () => {
 
   afterEach(cleanup);
 
-  it('shows a spinner on the disabled attach button while a file is sent', () => {
+  it('exposes a spinner separately from the disabled attach button while a file is sent', () => {
     render(() => <Composer onFiles={() => {}} />);
 
     const attach = screen.getByRole('button', {
@@ -58,14 +58,32 @@ describe('Composer', () => {
     });
     expect(attach.hasAttribute('disabled')).toBe(true);
     expect(attach.getAttribute('aria-busy')).toBe('true');
-    expect(attach.querySelector('[role="status"]')).not.toBeNull();
+    const status = screen.getByRole('status', { name: 'shared.sending' });
+    expect(attach.contains(status)).toBe(false);
+    expect(screen.getByRole('textbox').getAttribute('placeholder')).toBe(
+      'shared.sending',
+    );
   });
 
   it('shows the percentage while a video is compressed', () => {
     mocks.state.compressionProgress = 0.429;
     render(() => <Composer onFiles={() => {}} />);
 
-    const progress = screen.getByRole('progressbar');
+    const attach = screen.getByRole('button', {
+      name: 'conversation.attach_file',
+    });
+    const progress = screen.getByRole('progressbar', {
+      name: 'conversation.compressing_video',
+    });
+    expect(attach.contains(progress)).toBe(false);
+    expect(attach.hasAttribute('disabled')).toBe(true);
+    const draft = screen.getByRole('textbox', {
+      name: 'message_input.placeholder',
+    });
+    expect(draft.hasAttribute('disabled')).toBe(false);
+    expect(draft.getAttribute('placeholder')).toBe(
+      'conversation.compressing_video',
+    );
     expect(progress.textContent).toBe('42%');
     expect(progress.getAttribute('aria-valuenow')).toBe('42');
     expect(screen.queryByRole('status')).toBeNull();
