@@ -18,6 +18,7 @@ const mocks = vi.hoisted(() => ({
   deleteConversationFile: vi.fn(),
   publish: vi.fn(),
   compressImage: vi.fn(),
+  compressVideo: vi.fn(),
 }));
 
 vi.mock('@auth', () => ({
@@ -64,6 +65,9 @@ vi.mock('@shared/events/index.js', async (importOriginal) => ({
 }));
 vi.mock('@lib/media/image-compress.js', () => ({
   compressImage: mocks.compressImage,
+}));
+vi.mock('@lib/media/video-compress', () => ({
+  compressVideo: mocks.compressVideo,
 }));
 
 function envelope(overrides) {
@@ -679,6 +683,85 @@ describe('conversation-store', () => {
     await firstUpload;
 
     expect(store.getConversationState().preparingFile).toBe(true);
+  });
+
+  describe('video attachments', () => {
+    const MB = 1024 * 1024;
+    const video = (bytes) =>
+      new File([new Uint8Array(bytes)], 'clip.mov', {
+        type: 'video/quicktime',
+      });
+
+    beforeEach(() => {
+      mocks.uploadConversationFile.mockResolvedValue({ key: 'file-1' });
+    });
+
+    it('sends the compressed video and reports progress', async () => {
+      const store = await import('./conversation-store.js');
+      const compressing = deferred();
+      mocks.compressVideo.mockReturnValue(compressing.promise);
+      const compressed = new File(['x'], 'clip.mp4', { type: 'video/mp4' });
+
+      store.openConversation('conversation-1');
+      const upload = store.sendFileMessage(video(21 * MB));
+      await vi.waitFor(() => expect(mocks.compressVideo).toHaveBeenCalled());
+      mocks.compressVideo.mock.calls[0][1].onProgress(0.5);
+      expect(store.getConversationState().compressionProgress).toBe(0.5);
+      compressing.resolve(compressed);
+
+      expect(await upload).toBe('sent');
+      expect(store.getConversationState().compressionProgress).toBeNull();
+      expect(mocks.uploadConversationFile).toHaveBeenCalledWith(
+        'conversation-1',
+        compressed,
+      );
+      expect(repo.send.mock.calls[0][0].payload).toMatchObject({
+        fileName: 'clip.mp4',
+        mimeType: 'video/mp4',
+      });
+    });
+
+    it('sends small videos without compressing them', async () => {
+      const store = await import('./conversation-store.js');
+      store.openConversation('conversation-1');
+
+      expect(await store.sendFileMessage(video(5 * MB))).toBe('sent');
+      expect(mocks.compressVideo).not.toHaveBeenCalled();
+    });
+
+    it('applies the size limit to the original when compression is not possible', async () => {
+      const store = await import('./conversation-store.js');
+      mocks.compressVideo.mockResolvedValue(null);
+      store.openConversation('conversation-1');
+      const original = video(6 * MB);
+
+      expect(await store.sendFileMessage(original)).toBe('sent');
+      expect(mocks.uploadConversationFile).toHaveBeenCalledWith(
+        'conversation-1',
+        original,
+      );
+      expect(await store.sendFileMessage(video(21 * MB))).toBe('too-large');
+      expect(mocks.uploadConversationFile).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops compressing and uploads nothing after leaving the conversation', async () => {
+      const store = await import('./conversation-store.js');
+      const compressing = deferred();
+      mocks.compressVideo.mockReturnValue(compressing.promise);
+
+      store.openConversation('conversation-1');
+      const upload = store.sendFileMessage(video(6 * MB));
+      await vi.waitFor(() => expect(mocks.compressVideo).toHaveBeenCalled());
+      const { signal, onProgress } = mocks.compressVideo.mock.calls[0][1];
+      store.openConversation('conversation-2');
+      expect(signal.aborted).toBe(true);
+      onProgress(0.9);
+      expect(store.getConversationState().compressionProgress).toBeNull();
+      compressing.resolve(null);
+
+      expect(await upload).toBe('skipped');
+      expect(mocks.uploadConversationFile).not.toHaveBeenCalled();
+    });
   });
 
   it('clears historyError when a subsequent snapshot recovers after an initial load error', async () => {

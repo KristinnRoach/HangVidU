@@ -198,6 +198,7 @@
   "conversation.not_found": "Samtal fannst ekki",
   "conversation.attach_file": "Hengja skrá við",
   "conversation.send": "Senda",
+  "conversation.compressing_video": "Þjappa myndbandi",
   "conversation.file_empty": "Veldu skrá sem er ekki tóm.",
   "conversation.file_too_large": "Veldu minni skrá.",
   "conversation.file_send_failed": "Ekki tókst að senda skrána.",

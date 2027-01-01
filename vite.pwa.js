@@ -9,8 +9,9 @@ export function pwaPlugin(basePath = '/') {
     srcDir: 'src',
     filename: 'sw.js',
     injectManifest: {
-      // Load the optional detector only after call media is flowing.
-      globIgnores: ['**/face-mask-model-*.js'],
+      // Loaded on demand: the face detector once call media is flowing, video
+      // compression when sending a large video.
+      globIgnores: ['**/face-mask-model-*.js', '**/video-compress-*.js'],
       // The sw build runs after sentryVitePlugin's delete hook, so its map
       // would ship to production. The sw isn't Sentry-instrumented anyway.
       sourcemap: false,

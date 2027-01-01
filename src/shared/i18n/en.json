@@ -198,6 +198,7 @@
   "conversation.not_found": "Conversation not found",
   "conversation.attach_file": "Attach file",
   "conversation.send": "Send",
+  "conversation.compressing_video": "Compressing video",
   "conversation.file_empty": "Choose a non-empty file.",
   "conversation.file_too_large": "Choose a smaller file.",
   "conversation.file_send_failed": "File send failed.",

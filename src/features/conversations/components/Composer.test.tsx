@@ -13,7 +13,12 @@ import { Composer } from './Composer';
 const [offline, setOffline] = createSignal(false);
 
 const mocks = vi.hoisted(() => ({
-  state: { draft: '', sending: false, preparingFile: true },
+  state: {
+    draft: '',
+    sending: false,
+    preparingFile: true,
+    compressionProgress: null as number | null,
+  },
   sendMessage: vi.fn(),
 }));
 
@@ -33,7 +38,12 @@ vi.mock('@shared/i18n', async (importOriginal) => ({
 
 describe('Composer', () => {
   beforeEach(() => {
-    mocks.state = { draft: '', sending: false, preparingFile: true };
+    mocks.state = {
+      draft: '',
+      sending: false,
+      preparingFile: true,
+      compressionProgress: null,
+    };
     setOffline(false);
     vi.clearAllMocks();
   });
@@ -51,8 +61,23 @@ describe('Composer', () => {
     expect(attach.querySelector('[role="status"]')).not.toBeNull();
   });
 
+  it('shows the percentage while a video is compressed', () => {
+    mocks.state.compressionProgress = 0.429;
+    render(() => <Composer onFiles={() => {}} />);
+
+    const progress = screen.getByRole('progressbar');
+    expect(progress.textContent).toBe('42%');
+    expect(progress.getAttribute('aria-valuenow')).toBe('42');
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
   it('keeps the draft editable while disabling send and attach offline', () => {
-    mocks.state = { draft: 'hello', sending: false, preparingFile: false };
+    mocks.state = {
+      draft: 'hello',
+      sending: false,
+      preparingFile: false,
+      compressionProgress: null,
+    };
 
     const { container } = render(() => <Composer onFiles={() => {}} />);
 

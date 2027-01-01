@@ -28,6 +28,10 @@ export function Composer(props: ComposerProps) {
   let sendButtonCleanup: (() => void) | undefined;
 
   const busy = () => state.sending || state.preparingFile;
+  const compressionPercent = () =>
+    state.compressionProgress === null
+      ? null
+      : Math.floor(state.compressionProgress * 100);
   const sendDisabled = () => busy() || isOffline();
 
   function attachSendButton(el: HTMLButtonElement) {
@@ -97,7 +101,19 @@ export function Composer(props: ComposerProps) {
           when={state.preparingFile}
           fallback={<Paperclip size={20} aria-hidden='true' />}
         >
-          <Spinner size='20px' label={t('shared.sending')} />
+          <Show
+            when={compressionPercent() !== null}
+            fallback={<Spinner size='20px' label={t('shared.sending')} />}
+          >
+            <span
+              class='text-xs tabular-nums'
+              role='progressbar'
+              aria-label={t('conversation.compressing_video')}
+              aria-valuenow={compressionPercent() ?? undefined}
+            >
+              {compressionPercent()}%
+            </span>
+          </Show>
         </Show>
       </button>
       <textarea
