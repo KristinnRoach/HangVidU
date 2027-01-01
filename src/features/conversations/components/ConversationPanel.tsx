@@ -130,6 +130,8 @@ export function ConversationPanel(props: ConversationPanelProps) {
         );
       else if (result === 'failed')
         window.alert(t('conversation.file_send_failed'));
+      // Cancelling stops the remaining files too.
+      if (result === 'skipped') break;
       if (!props.visible || state.conversationId !== conversationId) break;
       inputEl?.focus();
     }

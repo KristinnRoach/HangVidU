@@ -390,8 +390,8 @@ let stopWatch: (() => void) | undefined;
 // `openRequest` identifies the latest request to change the selection, so a
 // slow openDirectConversation() cannot override whatever was asked for after it.
 let activation = 0;
-/** Aborted when the activation ends, to stop work that is costly to finish. */
-let activationAbort = new AbortController();
+/** The current file send. Aborted by cancelling it or ending the activation. */
+let fileSend: AbortController | undefined;
 let openRequest = 0;
 
 function startWatch(
@@ -489,8 +489,7 @@ function startWatch(
 
 function activate(next: ConversationSelection | null) {
   activation++;
-  activationAbort.abort();
-  activationAbort = new AbortController();
+  fileSend?.abort();
   openRequest++;
   flushDraftSave();
   stopWatch?.();
@@ -701,6 +700,8 @@ export async function sendMessage(
 export type SendFileResult =
   | 'sent'
   | 'failed'
+  /** The failed message is shown in the conversation. */
+  | 'message-failed'
   | 'empty-file'
   | 'too-large'
   | 'skipped';
@@ -733,8 +734,8 @@ export async function sendFileMessage(file: File): Promise<SendFileResult> {
     );
   }
 
-  const owner = activation;
-  const { signal } = activationAbort;
+  fileSend = new AbortController();
+  const { signal } = fileSend;
   setState('preparingFile', true);
   try {
     let attachmentFile = file;
@@ -753,18 +754,19 @@ export async function sendFileMessage(file: File): Promise<SendFileResult> {
     ) {
       attachmentFile = await compressVideoOrOriginal(file, signal);
     }
-    if (owner !== activation) return 'skipped';
+    if (signal.aborted) return 'skipped';
 
     if (attachmentFile.size > MAX_R2_FILE_UPLOAD_BYTES) return 'too-large';
 
     const dimensions = shouldReadImageMetadata
       ? await readImageDimensions(attachmentFile)
       : undefined;
-    uploadedStorage = await uploadConversationFile(
+    uploadedStorage = await uploadInTurn(
       conversationId,
       attachmentFile,
+      signal,
     );
-    if (owner !== activation) {
+    if (signal.aborted || !uploadedStorage) {
       cleanupUploadedFile();
       return 'skipped';
     }
@@ -780,16 +782,43 @@ export async function sendFileMessage(file: File): Promise<SendFileResult> {
     });
     if (!sent) {
       cleanupUploadedFile();
-      return 'failed';
+      return signal.aborted ? 'skipped' : 'message-failed';
     }
     return 'sent';
   } catch (error) {
     cleanupUploadedFile();
+    if (signal.aborted) return 'skipped';
     console.warn('[conversation] failed to send file attachment', error);
     return 'failed';
   } finally {
-    if (owner === activation) setState('preparingFile', false);
+    if (!signal.aborted) setState('preparingFile', false);
   }
+}
+
+/** Cancel the file being prepared or uploaded, until its message is sent. */
+export function cancelFileSend(): void {
+  if (!state.preparingFile || state.sending) return;
+  fileSend?.abort();
+  setState({ preparingFile: false, compressionProgress: null });
+}
+
+let lastUpload: Promise<unknown> = Promise.resolve();
+
+/**
+ * Upload after any earlier upload has settled. An abandoned upload runs to the
+ * end so its stored file can be deleted, and the Worker rejects a second one
+ * meanwhile.
+ */
+async function uploadInTurn(
+  conversationId: ConversationId,
+  file: File,
+  signal: AbortSignal,
+) {
+  const upload = lastUpload.then(() =>
+    signal.aborted ? undefined : uploadConversationFile(conversationId, file),
+  );
+  lastUpload = upload.catch(() => {});
+  return upload;
 }
 
 async function compressVideoOrOriginal(file: File, signal: AbortSignal) {

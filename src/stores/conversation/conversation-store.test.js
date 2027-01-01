@@ -91,6 +91,7 @@ describe('conversation-store', () => {
   beforeEach(() => {
     vi.resetModules();
     vi.clearAllMocks();
+    mocks.uploadConversationFile.mockReset();
 
     const storage = new Map();
     vi.stubGlobal('localStorage', {
@@ -653,6 +654,9 @@ describe('conversation-store', () => {
     const upload = store.sendFileMessage(
       new File(['x'], 'note.txt', { type: 'text/plain' }),
     );
+    await vi.waitFor(() =>
+      expect(mocks.uploadConversationFile).toHaveBeenCalled(),
+    );
     store.openConversation('conversation-2');
     store.openConversation('conversation-1');
     const storage = { key: 'file-1' };
@@ -683,6 +687,89 @@ describe('conversation-store', () => {
     await firstUpload;
 
     expect(store.getConversationState().preparingFile).toBe(true);
+  });
+
+  describe('cancelling a file send', () => {
+    const note = () => new File(['x'], 'note.txt', { type: 'text/plain' });
+
+    it('frees the composer, keeps the draft and deletes the finished upload', async () => {
+      const store = await import('./conversation-store.js');
+      const uploading = deferred();
+      mocks.uploadConversationFile.mockReturnValue(uploading.promise);
+      mocks.deleteConversationFile.mockResolvedValue(undefined);
+      store.openConversation('conversation-1');
+      store.setConversationDraft('caption');
+
+      const upload = store.sendFileMessage(note());
+      await vi.waitFor(() =>
+        expect(mocks.uploadConversationFile).toHaveBeenCalled(),
+      );
+      store.cancelFileSend();
+      expect(store.getConversationState().preparingFile).toBe(false);
+      uploading.resolve({ key: 'file-1' });
+
+      expect(await upload).toBe('skipped');
+      expect(mocks.deleteConversationFile).toHaveBeenCalledWith(
+        'conversation-1',
+        { key: 'file-1' },
+      );
+      expect(repo.send).not.toHaveBeenCalled();
+      expect(store.getConversationState().draft).toBe('caption');
+    });
+
+    it('uploads the next file only after the cancelled upload settles', async () => {
+      const store = await import('./conversation-store.js');
+      const first = deferred();
+      mocks.deleteConversationFile.mockResolvedValue(undefined);
+      mocks.uploadConversationFile
+        .mockReturnValueOnce(first.promise)
+        .mockResolvedValueOnce({ key: 'file-2' });
+      store.openConversation('conversation-1');
+
+      const cancelled = store.sendFileMessage(note());
+      await vi.waitFor(() =>
+        expect(mocks.uploadConversationFile).toHaveBeenCalledTimes(1),
+      );
+      store.cancelFileSend();
+      const next = store.sendFileMessage(note());
+      await Promise.resolve();
+      expect(mocks.uploadConversationFile).toHaveBeenCalledTimes(1);
+      first.resolve({ key: 'file-1' });
+
+      expect(await cancelled).toBe('skipped');
+      expect(await next).toBe('sent');
+    });
+
+    it('cannot cancel once the message is being sent', async () => {
+      const store = await import('./conversation-store.js');
+      const sending = deferred();
+      mocks.uploadConversationFile.mockResolvedValue({ key: 'file-1' });
+      repo.send.mockReturnValue(sending.promise);
+      store.openConversation('conversation-1');
+
+      const upload = store.sendFileMessage(note());
+      await vi.waitFor(() => expect(repo.send).toHaveBeenCalled());
+      store.cancelFileSend();
+      sending.resolve({ id: 'saved-1', sentAt: 10 });
+
+      expect(await upload).toBe('sent');
+      expect(mocks.deleteConversationFile).not.toHaveBeenCalled();
+    });
+  });
+
+  it('tells a failed message apart from a failed upload', async () => {
+    const store = await import('./conversation-store.js');
+    const note = new File(['x'], 'note.txt', { type: 'text/plain' });
+    mocks.deleteConversationFile.mockResolvedValue(undefined);
+    store.openConversation('conversation-1');
+
+    mocks.uploadConversationFile.mockRejectedValueOnce(new Error('offline'));
+    expect(await store.sendFileMessage(note)).toBe('failed');
+
+    mocks.uploadConversationFile.mockResolvedValueOnce({ key: 'file-1' });
+    repo.send.mockRejectedValueOnce(new Error('offline'));
+    expect(await store.sendFileMessage(note)).toBe('message-failed');
+    expect(store.getConversationState().messages[0].status).toBe('failed');
   });
 
   describe('video attachments', () => {

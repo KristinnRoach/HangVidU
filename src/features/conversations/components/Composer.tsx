@@ -1,11 +1,12 @@
 import { Show, onCleanup } from 'solid-js';
-import { Paperclip } from 'lucide-solid';
+import { Paperclip, X } from 'lucide-solid';
 import { useI18n } from '@shared/i18n';
 import { Spinner } from '@components/Spinner';
 import { isIOSOrAndroidDevice } from '@lib/utils/detect-device.js';
 import { keepVirtualKeyboardOpenOnTap } from '@shared/utils/ui-utils/keepVirtualKeyboardOpenOnTap.js';
 import { isOffline } from '@stores/connectivity-store';
 import {
+  cancelFileSend,
   getConversationState,
   sendMessage,
   setConversationDraft,
@@ -36,6 +37,9 @@ export function Composer(props: ComposerProps) {
     compressionPercent() !== null
       ? t('conversation.compressing_video')
       : t('shared.sending');
+  const canCancel = () => state.preparingFile && !state.sending;
+  const attachLabel = () =>
+    canCancel() ? t('conversation.cancel_file') : t('conversation.attach_file');
   const sendDisabled = () => busy() || isOffline();
 
   function attachSendButton(el: HTMLButtonElement) {
@@ -96,30 +100,46 @@ export function Composer(props: ComposerProps) {
         <button
           class={styles.attach}
           type='button'
-          aria-label={t('conversation.attach_file')}
-          title={t('conversation.attach_file')}
-          disabled={sendDisabled()}
-          aria-busy={state.preparingFile || undefined}
-          onClick={() => fileInputEl?.click()}
+          aria-label={attachLabel()}
+          title={attachLabel()}
+          disabled={!canCancel() && sendDisabled()}
+          onClick={() =>
+            canCancel() ? cancelFileSend() : fileInputEl?.click()
+          }
         >
-          <Show when={!state.preparingFile}>
-            <Paperclip size={20} aria-hidden='true' />
+          <Show
+            when={state.preparingFile}
+            fallback={<Paperclip size={20} aria-hidden='true' />}
+          >
+            <Show when={canCancel()}>
+              <X size={14} aria-hidden='true' />
+            </Show>
           </Show>
         </button>
         <Show when={state.preparingFile}>
-          <Show
-            when={compressionPercent() !== null}
-            fallback={<Spinner size='20px' label={fileStatus()} />}
-          >
-            <span
-              class='text-sm font-medium tracking-normal tabular-nums'
-              role='progressbar'
-              aria-label={fileStatus()}
-              aria-valuenow={compressionPercent() ?? undefined}
+          <div class='pointer-events-none'>
+            <Show
+              when={compressionPercent() !== null}
+              fallback={<Spinner size='28px' label={fileStatus()} />}
             >
-              {compressionPercent()}%
-            </span>
-          </Show>
+              <svg
+                class='block size-7 -rotate-90 fill-none stroke-current stroke-[2.8]'
+                viewBox='0 0 28 28'
+                role='progressbar'
+                aria-label={fileStatus()}
+                aria-valuenow={compressionPercent() ?? undefined}
+              >
+                <circle class='opacity-25' cx='14' cy='14' r='12.6' />
+                <circle
+                  cx='14'
+                  cy='14'
+                  r='12.6'
+                  pathLength='100'
+                  stroke-dasharray={`${compressionPercent()} 100`}
+                />
+              </svg>
+            </Show>
+          </div>
         </Show>
       </div>
       <textarea
@@ -131,7 +151,11 @@ export function Composer(props: ComposerProps) {
         }}
         class={styles.growableTextArea}
         placeholder={
-          state.preparingFile ? fileStatus() : t('message_input.placeholder')
+          compressionPercent() !== null
+            ? `${fileStatus()} ${compressionPercent()}%`
+            : state.preparingFile
+              ? fileStatus()
+              : t('message_input.placeholder')
         }
         value={state.draft}
         onInput={(e) => setConversationDraft(e.currentTarget.value)}

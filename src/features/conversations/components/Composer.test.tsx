@@ -1,5 +1,5 @@
 import { createSignal } from 'solid-js';
-import { cleanup, render, screen } from '@solidjs/testing-library';
+import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library';
 import {
   afterEach,
   beforeEach,
@@ -20,6 +20,7 @@ const mocks = vi.hoisted(() => ({
     compressionProgress: null as number | null,
   },
   sendMessage: vi.fn(),
+  cancelFileSend: vi.fn(),
 }));
 
 vi.mock('@stores/connectivity-store', () => ({
@@ -28,6 +29,7 @@ vi.mock('@stores/connectivity-store', () => ({
 
 vi.mock('../../../stores/conversation/conversation-store', () => ({
   getConversationState: () => mocks.state,
+  cancelFileSend: mocks.cancelFileSend,
   sendMessage: mocks.sendMessage,
   setConversationDraft: vi.fn(),
 }));
@@ -50,43 +52,43 @@ describe('Composer', () => {
 
   afterEach(cleanup);
 
-  it('exposes a spinner separately from the disabled attach button while a file is sent', () => {
+  it('offers to cancel while a file is prepared, even offline', () => {
+    setOffline(true);
+    render(() => <Composer onFiles={() => {}} />);
+
+    const cancel = screen.getByRole('button', {
+      name: 'conversation.cancel_file',
+    });
+    const status = screen.getByRole('status', { name: 'shared.sending' });
+    expect(cancel.contains(status)).toBe(false);
+    fireEvent.click(cancel);
+    expect(mocks.cancelFileSend).toHaveBeenCalledOnce();
+  });
+
+  it('cannot cancel once the message itself is being sent', () => {
+    mocks.state.sending = true;
     render(() => <Composer onFiles={() => {}} />);
 
     const attach = screen.getByRole('button', {
       name: 'conversation.attach_file',
     });
     expect(attach.hasAttribute('disabled')).toBe(true);
-    expect(attach.getAttribute('aria-busy')).toBe('true');
-    const status = screen.getByRole('status', { name: 'shared.sending' });
-    expect(attach.contains(status)).toBe(false);
-    expect(screen.getByRole('textbox').getAttribute('placeholder')).toBe(
-      'shared.sending',
-    );
   });
 
-  it('shows the percentage while a video is compressed', () => {
+  it('shows progress while a video is compressed', () => {
     mocks.state.compressionProgress = 0.429;
     render(() => <Composer onFiles={() => {}} />);
 
-    const attach = screen.getByRole('button', {
-      name: 'conversation.attach_file',
-    });
     const progress = screen.getByRole('progressbar', {
       name: 'conversation.compressing_video',
     });
-    expect(attach.contains(progress)).toBe(false);
-    expect(attach.hasAttribute('disabled')).toBe(true);
-    const draft = screen.getByRole('textbox', {
-      name: 'message_input.placeholder',
-    });
-    expect(draft.hasAttribute('disabled')).toBe(false);
-    expect(draft.getAttribute('placeholder')).toBe(
-      'conversation.compressing_video',
-    );
-    expect(progress.textContent).toBe('42%');
     expect(progress.getAttribute('aria-valuenow')).toBe('42');
     expect(screen.queryByRole('status')).toBeNull();
+    const draft = screen.getByRole('textbox');
+    expect(draft.hasAttribute('disabled')).toBe(false);
+    expect(draft.getAttribute('placeholder')).toBe(
+      'conversation.compressing_video 42%',
+    );
   });
 
   it('keeps the draft editable while disabling send and attach offline', () => {
