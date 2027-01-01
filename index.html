@@ -4,8 +4,17 @@
     <meta charset="UTF-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"
+      content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
+    <!-- Android needs resizes-content to keep the chat composer above the
+         keyboard. iOS 27.3+ also honors it, but can leave the page shrunk or
+         scrolled (webkit.org/b/336534, webkit.org/b/332686). -->
+    <script>
+      if (/Android/i.test(navigator.userAgent)) {
+        document.querySelector('meta[name="viewport"]').content +=
+          ', interactive-widget=resizes-content';
+      }
+    </script>
     <meta name="theme-color" content="#82b5ecff" />
     <meta
       name="description"

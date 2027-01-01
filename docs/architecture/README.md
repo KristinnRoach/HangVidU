@@ -76,6 +76,8 @@ The same 10-second sample logs `[call] possible silent audio` once per peer
 connection if two consecutive samples suggest missing audio in the same
 direction. Check packet counts, cumulative audio energy, track and playback
 state together by `call.room`. Browser stats cannot confirm audible output.
+`[call] view taller than screen` reports the installed iPhone app laying out a
+call below the visible screen (#889); remove it once that is understood.
 At four participants, outgoing camera video is capped at 20 fps to reduce encoder load.
 Screen sharing keeps the same upload budget and uses the browser's frame-rate control.
 
