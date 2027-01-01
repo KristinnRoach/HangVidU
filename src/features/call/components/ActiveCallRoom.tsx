@@ -27,6 +27,7 @@ import { MemberStreams } from './MemberStreams';
 import { ActiveCallControls } from './CallControls';
 import { useCallHandshake } from '../call-handshake.js';
 import type { CallMedia } from '../call-media';
+import { watchCallViewHeight } from '../view-height-diagnostics';
 import { useP2PContext } from '@shared/p2p-context.js';
 import { getLocale, t } from '@shared/i18n';
 
@@ -66,7 +67,10 @@ export function ActiveCallRoom(props: {
   const [remoteAudioMuted, setRemoteAudioMuted] = createSignal(false);
 
   return (
-    <div class={styles.room}>
+    <div
+      class={styles.room}
+      ref={(room) => onCleanup(watchCallViewHeight(room))}
+    >
       <MemberStreams
         remoteAudioMuted={remoteAudioMuted()}
         media={props.media}
