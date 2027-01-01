@@ -11,6 +11,10 @@ import {
 } from 'mediabunny';
 import { describe, expect, it } from 'vite-plus/test';
 import {
+  createVideoThumbnail,
+  readVideoDimensions,
+} from '../../src/lib/media/video-thumbnail';
+import {
   compressVideo,
   videoBitrateFor,
 } from '../../src/lib/media/video-compress';
@@ -88,6 +92,15 @@ describe('compressVideo', { timeout: 60_000 }, () => {
     expect((await track.computePacketStats()).packetCount).toBeLessThan(20);
     expect(await input.computeDuration()).toBeCloseTo(0.5, 1);
     input.dispose();
+
+    expect(await readVideoDimensions(result!)).toEqual({
+      width: 1280,
+      height: 720,
+    });
+    // Chat thumbnails are made from only the start of the file.
+    const start = result!.slice(0, Math.floor(result!.size * 0.8));
+    const thumbnail = await createVideoThumbnail(start);
+    expect(thumbnail?.type).toBe('image/jpeg');
   });
 
   it.skipIf(!canConvert)('stops when aborted before converting', async () => {

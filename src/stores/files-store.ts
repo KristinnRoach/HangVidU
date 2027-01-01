@@ -35,6 +35,20 @@ export function createConversationFileObjectUrl(
   );
 }
 
+export function readConversationFileStart(
+  conversationId: ConversationId,
+  storage: R2StorageDescriptor,
+  byteCount: number,
+  signal?: AbortSignal,
+) {
+  return getFilesClient().readFileStart(
+    conversationId,
+    storage,
+    byteCount,
+    signal,
+  );
+}
+
 export function deleteConversationFile(
   conversationId: ConversationId,
   storage: R2StorageDescriptor,

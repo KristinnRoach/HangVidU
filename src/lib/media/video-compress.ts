@@ -12,8 +12,7 @@ import {
   WEBM,
 } from 'mediabunny';
 
-// Import this module dynamically: it pulls in Mediabunny, which most sessions
-// never need.
+// Import through video-tools.ts, which loads on demand.
 
 const MAX_SHORT_SIDE = 720;
 const MAX_FRAME_RATE = 30;

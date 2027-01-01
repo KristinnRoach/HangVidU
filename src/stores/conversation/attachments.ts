@@ -9,6 +9,10 @@ export function isImageAttachment(attachment: MessageAttachment) {
   return attachment.mimeType.trim().toLowerCase().startsWith('image/');
 }
 
+export function isVideoAttachment(attachment: MessageAttachment) {
+  return attachment.mimeType.trim().toLowerCase().startsWith('video/');
+}
+
 export function isR2FileAttachment(attachment: MessageAttachment) {
   return attachment.storage.provider === 'r2';
 }

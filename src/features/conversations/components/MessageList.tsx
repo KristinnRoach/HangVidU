@@ -22,6 +22,7 @@ import {
   displayAttachmentFileName,
   formatFileSize,
   isImageAttachment,
+  isVideoAttachment,
 } from '@stores/conversation/attachments';
 import {
   getConversationState,
@@ -47,6 +48,8 @@ import {
   formatTimestamp,
   TIMESTAMP_THRESHOLD_MS,
 } from '../utils/format-timestamp.js';
+
+import { VideoAttachment } from './VideoAttachment';
 
 import { StartCallButton } from '@features/call';
 import { classifyMessageActivity } from '../../../../shared/conversation-channel/protocol';
@@ -362,6 +365,7 @@ export function FileAttachment(props: {
   const state = getConversationState();
   const { t } = useI18n();
 
+  const isVideo = () => isVideoAttachment(props.file);
   const canPreview = () =>
     Boolean(props.url?.startsWith('blob:')) && isImageAttachment(props.file);
 
@@ -375,7 +379,8 @@ export function FileAttachment(props: {
   const downloading = () => downloadState() === 'downloading';
 
   async function downloadAttachment() {
-    if (props.url?.startsWith('blob:')) {
+    // A video's url is only its thumbnail.
+    if (props.url?.startsWith('blob:') && !isVideo()) {
       await downloadUrl(props.url, props.file.fileName);
       return;
     }
@@ -408,6 +413,13 @@ export function FileAttachment(props: {
 
   return (
     <span class={styles.fileMessage}>
+      <Show when={isVideo() && !props.unavailable}>
+        <VideoAttachment
+          file={props.file}
+          thumbnailUrl={props.url}
+          onContentGrow={props.onContentGrow}
+        />
+      </Show>
       <Show when={canPreview()}>
         <Dialog
           wide
@@ -469,7 +481,7 @@ export function FileAttachment(props: {
         >
           <a
             ref={downloadLink}
-            href={props.url ?? '#'}
+            href={(!isVideo() && props.url) || '#'}
             download={props.file.fileName}
             class={styles.fileMessageName}
             title={props.file.fileName}

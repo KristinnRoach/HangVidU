@@ -126,7 +126,7 @@
   text-wrap: pretty;
 }
 
-.msg:has(.filePreviewImg) {
+.msg:has(.filePreviewImg, [data-video-preview]) {
   background: transparent;
   padding: 0;
   margin-bottom: 0.75rem;

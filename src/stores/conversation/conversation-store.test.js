@@ -66,8 +66,9 @@ vi.mock('@shared/events/index.js', async (importOriginal) => ({
 vi.mock('@lib/media/image-compress.js', () => ({
   compressImage: mocks.compressImage,
 }));
-vi.mock('@lib/media/video-compress', () => ({
+vi.mock('@lib/media/video-tools', () => ({
   compressVideo: mocks.compressVideo,
+  readVideoDimensions: async () => ({ width: 720, height: 1280 }),
 }));
 
 function envelope(overrides) {
@@ -805,6 +806,8 @@ describe('conversation-store', () => {
       expect(repo.send.mock.calls[0][0].payload).toMatchObject({
         fileName: 'clip.mp4',
         mimeType: 'video/mp4',
+        width: 720,
+        height: 1280,
       });
     });
 

@@ -1,7 +1,11 @@
-import { createConversationFileObjectUrl } from '@stores/files-store';
+import {
+  createConversationFileObjectUrl,
+  readConversationFileStart,
+} from '@stores/files-store';
 import {
   isImageAttachment,
   isR2FileAttachment,
+  isVideoAttachment,
 } from '@stores/conversation/attachments';
 import type {
   ConversationId,
@@ -12,6 +16,8 @@ import type {
 const MAX_PREVIEWS = 40;
 const MAX_PREVIEW_BYTES = 1.5 * 1024 * 1024;
 const MAX_CONCURRENT_LOADS = 3;
+// Enough for the index and first frame of a compressed video.
+const VIDEO_START_BYTES = 512 * 1024;
 
 export function attachmentPreviewKey(
   conversationId: ConversationId,
@@ -28,10 +34,36 @@ export function attachmentPreviewKey(
 type Preview = {
   conversationId: ConversationId;
   storage: MessageAttachment['storage'];
+  isVideo: boolean;
   controller: AbortController;
   started: boolean;
   url?: string;
 };
+
+/** Resolves null for videos whose first frame can't be shown. */
+async function loadPreview({
+  conversationId,
+  storage,
+  isVideo,
+  controller: { signal },
+}: Preview): Promise<string | null> {
+  if (!isVideo)
+    return createConversationFileObjectUrl(
+      conversationId,
+      storage,
+      signal,
+      MAX_PREVIEW_BYTES,
+    );
+  const start = await readConversationFileStart(
+    conversationId,
+    storage,
+    VIDEO_START_BYTES,
+    signal,
+  );
+  const { createVideoThumbnail } = await import('@lib/media/video-tools');
+  const thumbnail = await createVideoThumbnail(start);
+  return thumbnail && URL.createObjectURL(thumbnail);
+}
 
 /** One component's shared previews; ownership ends at eviction or unmount. */
 export function createAttachmentPreviews(
@@ -61,13 +93,9 @@ export function createAttachmentPreviews(
       if (entry.started) continue;
       entry.started = true;
       active++;
-      void createConversationFileObjectUrl(
-        entry.conversationId,
-        entry.storage,
-        entry.controller.signal,
-        MAX_PREVIEW_BYTES,
-      )
+      void loadPreview(entry)
         .then((url) => {
+          if (!url) return;
           // Releasing an entry also invalidates any result still in flight.
           if (entry.controller.signal.aborted) {
             URL.revokeObjectURL(url);
@@ -101,10 +129,13 @@ export function createAttachmentPreviews(
         for (const attachment of [...attachments].reverse()) {
           if (
             !isR2FileAttachment(attachment) ||
-            !isImageAttachment(attachment) ||
+            !(
+              isVideoAttachment(attachment) ||
+              (isImageAttachment(attachment) &&
+                attachment.fileSize <= MAX_PREVIEW_BYTES)
+            ) ||
             !Number.isFinite(attachment.fileSize) ||
-            attachment.fileSize <= 0 ||
-            attachment.fileSize > MAX_PREVIEW_BYTES
+            attachment.fileSize <= 0
           )
             continue;
           needed.set(
@@ -127,6 +158,7 @@ export function createAttachmentPreviews(
           existing ?? {
             conversationId: conversationId!,
             storage: attachment.storage,
+            isVideo: isVideoAttachment(attachment),
             controller: new AbortController(),
             started: false,
           },

@@ -760,7 +760,9 @@ export async function sendFileMessage(file: File): Promise<SendFileResult> {
 
     const dimensions = shouldReadImageMetadata
       ? await readImageDimensions(attachmentFile)
-      : undefined;
+      : isVideoFile(file)
+        ? await readVideoDimensions(attachmentFile)
+        : undefined;
     uploadedStorage = await uploadInTurn(
       conversationId,
       attachmentFile,
@@ -821,9 +823,18 @@ async function uploadInTurn(
   return upload;
 }
 
+async function readVideoDimensions(file: File) {
+  try {
+    const video = await import('@lib/media/video-tools');
+    return await video.readVideoDimensions(file);
+  } catch {
+    return null;
+  }
+}
+
 async function compressVideoOrOriginal(file: File, signal: AbortSignal) {
   try {
-    const { compressVideo } = await import('@lib/media/video-compress');
+    const { compressVideo } = await import('@lib/media/video-tools');
     const compressed = await compressVideo(file, {
       maxBytes: MAX_R2_FILE_UPLOAD_BYTES,
       signal,
